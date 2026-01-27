@@ -351,8 +351,8 @@ class Client(BaseClient):
             )
 
         return await self.get_document(
-            uploaded_file.id,
             collection_id,
+            uploaded_file.id,
         )
 
     async def _wait_for_indexing(
@@ -381,8 +381,8 @@ class Client(BaseClient):
         timer = PollTimer(timeout, poll_interval)
         while True:
             document_metadata = await self.get_document(
-                file_id,
                 collection_id,
+                file_id,
             )
             match document_metadata.status:
                 case collections_pb2.DocumentStatus.DOCUMENT_STATUS_PROCESSED:
@@ -465,12 +465,12 @@ class Client(BaseClient):
             )
         )
 
-    async def get_document(self, file_id: str, collection_id: str) -> collections_pb2.DocumentMetadata:
+    async def get_document(self, collection_id: str, file_id: str) -> collections_pb2.DocumentMetadata:
         """Gets the metadata for a document.
 
         Args:
-            file_id: The ID of the file (document) to get.
             collection_id: The ID of the collection containing the document.
+            file_id: The ID of the file (document) to get.
 
         Returns:
             The metadata for the document.

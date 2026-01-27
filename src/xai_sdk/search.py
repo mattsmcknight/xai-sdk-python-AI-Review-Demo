@@ -6,6 +6,15 @@ from google.protobuf.timestamp_pb2 import Timestamp
 
 from .proto import chat_pb2
 
+__all__ = [
+    "SearchParameters",
+    "SearchMode",
+    "web_source",
+    "news_source",
+    "x_source",
+    "rss_source",
+]
+
 SearchMode = Literal["auto", "on", "off"]
 
 

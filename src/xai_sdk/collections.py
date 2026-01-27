@@ -14,6 +14,19 @@ from .proto import (
     types_pb2,
 )
 
+__all__ = [
+    "BaseClient",
+    "FieldDefinition",
+    "ChunkConfiguration",
+    "CharsConfiguration",
+    "TokensConfiguration",
+    "HNSWMetric",
+    "CollectionSortBy",
+    "DocumentSortBy",
+    "Order",
+    "DocumentRetrievalMode",
+]
+
 Order = Literal["asc", "desc"]
 
 CollectionSortBy = Literal["name", "age"]

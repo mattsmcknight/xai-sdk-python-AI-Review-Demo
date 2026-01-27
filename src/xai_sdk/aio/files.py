@@ -198,7 +198,7 @@ class Client(BaseClient):
                     results[index] = result
                     if on_file_complete:
                         on_file_complete(index, file, result)
-            except BaseException as e:
+            except Exception as e:
                 results[index] = e
                 if on_file_complete:
                     on_file_complete(index, file, e)
