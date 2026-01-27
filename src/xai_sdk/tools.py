@@ -6,6 +6,15 @@ from google.protobuf.timestamp_pb2 import Timestamp
 from xai_sdk.collections import DocumentRetrievalMode
 from xai_sdk.proto import chat_pb2, documents_pb2
 
+__all__ = [
+    "web_search",
+    "x_search",
+    "code_execution",
+    "collections_search",
+    "mcp",
+    "get_tool_call_type",
+]
+
 
 def web_search(
     excluded_domains: Optional[list[str]] = None,

@@ -6,6 +6,14 @@ import grpc
 
 from .proto import files_pb2, files_pb2_grpc
 
+__all__ = [
+    "BaseClient",
+    "Order",
+    "SortBy",
+    "ProgressCallback",
+    "BatchUploadCallback",
+]
+
 # Chunk size for file uploads (3 MiB)
 _CHUNK_SIZE = 3 << 20
 

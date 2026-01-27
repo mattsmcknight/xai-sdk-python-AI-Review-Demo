@@ -7,13 +7,13 @@ from typing import Iterator, Optional, Sequence, TypeVar
 from opentelemetry.trace import SpanKind
 from pydantic import BaseModel
 
-from ..chat import BaseChat, BaseClient, Chunk, Response
+from ..chat import BaseChat, BaseChatClient, Chunk, Response
 from ..poll_timer import PollTimer
 from ..proto import chat_pb2, deferred_pb2
 from ..telemetry import get_tracer
 
 
-class Client(BaseClient["Chat"]):
+class Client(BaseChatClient["Chat"]):
     """Sync Client for interacting with the `Chat` API."""
 
     def _make_chat(self, conversation_id: Optional[str], **settings) -> "Chat":

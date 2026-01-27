@@ -517,8 +517,8 @@ async def test_upload_document(client: AsyncClient):
     assert document_metadata.fields == fields
 
     response = await client.collections.get_document(
-        document_metadata.file_metadata.file_id,
         collection_metadata.collection_id,
+        document_metadata.file_metadata.file_id,
     )
 
     assert response.file_metadata.file_id is not None
@@ -555,8 +555,8 @@ async def test_add_existing_document_to_collection(client: AsyncClient):
     )
 
     response = await client.collections.get_document(
-        document_metadata.file_metadata.file_id,
         "test-collection-1",
+        document_metadata.file_metadata.file_id,
     )
 
     assert response.file_metadata.file_id == document_metadata.file_metadata.file_id
@@ -679,8 +679,8 @@ async def test_get_document_metadata(client: AsyncClient):
     assert document_metadata.file_metadata.file_id is not None
 
     response = await client.collections.get_document(
-        document_metadata.file_metadata.file_id,
         collection_metadata.collection_id,
+        document_metadata.file_metadata.file_id,
     )
 
     assert response.file_metadata.file_id == document_metadata.file_metadata.file_id
@@ -694,8 +694,8 @@ async def test_get_document_metadata(client: AsyncClient):
 async def test_get_nonexistent_document_metadata(client: AsyncClient):
     with pytest.raises(grpc.RpcError) as e:
         await client.collections.get_document(
-            "nonexistent-document-id",
             "test-collection-1",
+            "nonexistent-document-id",
         )
 
     assert e.value.code() == grpc.StatusCode.NOT_FOUND  # type: ignore
@@ -736,8 +736,8 @@ async def test_remove_document_from_collection(client: AsyncClient):
 
     # Verify the document is in the collection.
     response = await client.collections.get_document(
-        document_metadata.file_metadata.file_id,
         collection_metadata.collection_id,
+        document_metadata.file_metadata.file_id,
     )
     assert response.file_metadata.file_id == document_metadata.file_metadata.file_id
     assert response.file_metadata.name == "test-document.txt"
@@ -754,8 +754,8 @@ async def test_remove_document_from_collection(client: AsyncClient):
     # Verify the document is no longer in the collection.
     with pytest.raises(grpc.RpcError) as e:
         await client.collections.get_document(
-            document_metadata.file_metadata.file_id,
             collection_metadata.collection_id,
+            document_metadata.file_metadata.file_id,
         )
 
     assert e.value.code() == grpc.StatusCode.NOT_FOUND  # type: ignore
@@ -790,8 +790,8 @@ async def test_update_document(client: AsyncClient):
     )
 
     response = await client.collections.get_document(
-        document_metadata.file_metadata.file_id,
         collection_metadata.collection_id,
+        document_metadata.file_metadata.file_id,
     )
 
     assert response.file_metadata.file_id == document_metadata.file_metadata.file_id

@@ -496,8 +496,8 @@ def test_upload_document(client: Client):
     assert document_metadata.fields == fields
 
     response = client.collections.get_document(
-        document_metadata.file_metadata.file_id,
         collection_metadata.collection_id,
+        document_metadata.file_metadata.file_id,
     )
 
     assert response.file_metadata.file_id is not None
@@ -655,8 +655,8 @@ def test_add_existing_document_to_collection(client: Client):
     )
 
     response = client.collections.get_document(
-        document_metadata.file_metadata.file_id,
         "test-collection-1",
+        document_metadata.file_metadata.file_id,
     )
 
     assert response.file_metadata.file_id == document_metadata.file_metadata.file_id
@@ -774,8 +774,8 @@ def test_get_document_metadata(client: Client):
     assert document_metadata.file_metadata.file_id is not None
 
     response = client.collections.get_document(
-        document_metadata.file_metadata.file_id,
         collection_metadata.collection_id,
+        document_metadata.file_metadata.file_id,
     )
 
     assert response.file_metadata.file_id == document_metadata.file_metadata.file_id
@@ -788,8 +788,8 @@ def test_get_document_metadata(client: Client):
 def test_get_nonexistent_document_metadata(client: Client):
     with pytest.raises(grpc.RpcError) as e:
         client.collections.get_document(
-            "nonexistent-document-id",
             "test-collection-1",
+            "nonexistent-document-id",
         )
 
     assert e.value.code() == grpc.StatusCode.NOT_FOUND  # type: ignore
@@ -828,8 +828,8 @@ def test_remove_document_from_collection(client: Client):
 
     # Verify the document is in the collection.
     response = client.collections.get_document(
-        document_metadata.file_metadata.file_id,
         collection_metadata.collection_id,
+        document_metadata.file_metadata.file_id,
     )
     assert response.file_metadata.file_id == document_metadata.file_metadata.file_id
     assert response.file_metadata.name == "test-document.txt"
@@ -846,8 +846,8 @@ def test_remove_document_from_collection(client: Client):
     # Verify the document is no longer in the collection.
     with pytest.raises(grpc.RpcError) as e:
         client.collections.get_document(
-            document_metadata.file_metadata.file_id,
             collection_metadata.collection_id,
+            document_metadata.file_metadata.file_id,
         )
 
     assert e.value.code() == grpc.StatusCode.NOT_FOUND  # type: ignore
@@ -881,8 +881,8 @@ def test_update_document(client: Client):
     )
 
     response = client.collections.get_document(
-        document_metadata.file_metadata.file_id,
         collection_metadata.collection_id,
+        document_metadata.file_metadata.file_id,
     )
 
     assert response.file_metadata.file_id == document_metadata.file_metadata.file_id

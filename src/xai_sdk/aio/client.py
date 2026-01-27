@@ -1,4 +1,5 @@
 import os
+import warnings
 from typing import Any, Optional, Sequence
 
 import grpc
@@ -90,6 +91,12 @@ class Client(BaseClient):
         ]
 
         if use_insecure_channel:
+            warnings.warn(
+                "Using insecure channel: API key will be transmitted in plaintext. "
+                "This should only be used for local development or testing.",
+                UserWarning,
+                stacklevel=4,
+            )
             auth_interceptors = [
                 UnaryUnaryAuthAioInterceptor(api_key, metadata),
                 UnaryStreamAuthAioInterceptor(api_key, metadata),

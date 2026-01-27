@@ -122,7 +122,7 @@ class Client(BaseClient):
             res = self._stub.UploadFile(chunks)
             if not should_disable_sensitive_attributes():
                 span.set_attribute("file.id", res.id)
-                span.set_attribute("file.name", res.filename)
+                span.set_attribute("file.filename", res.filename)
             return res
 
     def batch_upload(
@@ -194,7 +194,7 @@ class Client(BaseClient):
             try:
                 result = self.upload(file)
                 return (index, result)
-            except BaseException as e:
+            except Exception as e:
                 return (index, e)
 
         with ThreadPoolExecutor(max_workers=batch_size) as executor:

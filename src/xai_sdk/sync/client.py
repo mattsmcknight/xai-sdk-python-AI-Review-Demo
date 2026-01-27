@@ -1,4 +1,5 @@
 import os
+import warnings
 from typing import Any, Optional, Sequence
 
 import grpc
@@ -85,6 +86,12 @@ class Client(BaseClient):
         """Creates a gRPC channel with authentication and timeout."""
         timeout_interceptor = TimeoutInterceptor(timeout)
         if use_insecure_channel:
+            warnings.warn(
+                "Using insecure channel: API key will be transmitted in plaintext. "
+                "This should only be used for local development or testing.",
+                UserWarning,
+                stacklevel=4,
+            )
             channel = grpc.insecure_channel(api_host, options=channel_options)
             channel = grpc.intercept_channel(channel, AuthInterceptor(api_key, metadata), timeout_interceptor)
         else:

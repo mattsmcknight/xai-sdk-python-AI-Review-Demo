@@ -23,10 +23,28 @@ from .types import (
     ToolMode,
 )
 
+__all__ = [
+    "BaseChatClient",
+    "BaseChat",
+    "Chunk",
+    "CompletionOutputChunk",
+    "Response",
+    "user",
+    "assistant",
+    "system",
+    "developer",
+    "tool_result",
+    "tool",
+    "required_tool",
+    "text",
+    "image",
+    "file",
+]
+
 T = TypeVar("T")
 
 
-class BaseClient(abc.ABC, Generic[T]):
+class BaseChatClient(abc.ABC, Generic[T]):
     """Base Client for interacting with the `Chat` API."""
 
     _stub: chat_pb2_grpc.ChatStub

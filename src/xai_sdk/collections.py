@@ -14,6 +14,21 @@ from .proto import (
     types_pb2,
 )
 
+__all__ = [
+    "BaseClient",
+    "Order",
+    "CollectionSortBy",
+    "DocumentSortBy",
+    "HNSWMetric",
+    "DocumentRetrievalMode",
+    "FieldDefinition",
+    "ChunkConfiguration",
+    "CharsConfiguration",
+    "TokensConfiguration",
+    "DEFAULT_INDEXING_POLL_INTERVAL",
+    "DEFAULT_INDEXING_TIMEOUT",
+]
+
 Order = Literal["asc", "desc"]
 
 CollectionSortBy = Literal["name", "age"]
