@@ -3,7 +3,8 @@
 import io
 import os
 import tempfile
-from unittest import mock
+from typing import AsyncIterable, Callable, Optional
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
@@ -15,16 +16,63 @@ from xai_sdk.files import _chunk_file_from_path
 from xai_sdk.proto import files_pb2
 
 
+async def _extract_file_index_from_chunks(chunks: AsyncIterable[files_pb2.UploadFileChunk]) -> int:
+    """Extract file index from chunk content.
+
+    Helper function to identify which file is being uploaded based on its content.
+    This is execution-order independent and safe for concurrent async execution.
+    """
+    chunk_list = []
+    async for chunk in chunks:
+        chunk_list.append(chunk)
+    # Get the content to identify which file this is
+    content = b"".join(c.data for c in chunk_list if c.HasField("data"))
+    content_str = content.decode("utf-8")
+    # Extract index from "content {i}"
+    idx = int(content_str.split()[1])
+    return idx
+
+
+def create_mock_upload_handler(
+    fail_on_indices: Optional[set[int]] = None,
+) -> Callable[[AsyncIterable[files_pb2.UploadFileChunk]], files_pb2.File]:
+    """Create a mock upload handler function.
+
+    Args:
+        fail_on_indices: Optional set of file indices that should fail.
+                        If None, all uploads succeed.
+
+    Returns:
+        A mock upload function suitable for use as UploadFile.side_effect
+    """
+    fail_on_indices_set = set(fail_on_indices or [])
+
+    async def mock_upload(chunks: AsyncIterable[files_pb2.UploadFileChunk]) -> files_pb2.File:
+        idx = await _extract_file_index_from_chunks(chunks)
+
+        if idx in fail_on_indices_set:
+            raise RuntimeError(f"Upload failed for file {idx}")
+
+        return files_pb2.File(
+            id=f"file-{idx}",
+            filename=f"batch_{idx}.txt",
+            size=100,
+            team_id="team-456",
+        )
+
+    return mock_upload
+
+
 @pytest.fixture
 def mock_stub():
     """Create a mock FilesStub."""
-    return mock.MagicMock()
+    return MagicMock()
 
 
 @pytest_asyncio.fixture
 async def client_with_mock_stub(mock_stub):
     """Create an async client with a mocked stub."""
-    with mock.patch("xai_sdk.files.files_pb2_grpc.FilesStub", return_value=mock_stub):
+    with patch("xai_sdk.files.files_pb2_grpc.FilesStub", return_value=mock_stub):
         client = AsyncClient(api_key="test-api-key")
         yield client
         await client.close()
@@ -47,11 +95,8 @@ async def test_upload_file(client_with_mock_stub: AsyncClient, mock_stub):
             team_id="team-456",
         )
 
-        # Create async mock
-        async def async_return():
-            return mock_response
-
-        mock_stub.UploadFile.return_value = async_return()
+        # Create async mock using AsyncMock
+        mock_stub.UploadFile = AsyncMock(return_value=mock_response)
 
         # Call upload
         result = await client_with_mock_stub.files.upload(temp_file_path)
@@ -89,10 +134,7 @@ async def test_upload_bytes(client_with_mock_stub: AsyncClient, mock_stub):
         team_id="team-456",
     )
 
-    async def async_return():
-        return mock_response
-
-    mock_stub.UploadFile.return_value = async_return()
+    mock_stub.UploadFile = AsyncMock(return_value=mock_response)
 
     # Call upload with bytes
     result = await client_with_mock_stub.files.upload(data, filename=filename)
@@ -116,10 +158,7 @@ async def test_upload_file_object(client_with_mock_stub: AsyncClient, mock_stub)
         team_id="team-abc",
     )
 
-    async def async_return():
-        return mock_response
-
-    mock_stub.UploadFile.return_value = async_return()
+    mock_stub.UploadFile = AsyncMock(return_value=mock_response)
 
     # Create a file-like object
     file_obj = io.BytesIO(b"Data from file object")
@@ -245,10 +284,7 @@ async def test_list_files(client_with_mock_stub: AsyncClient, mock_stub):
         pagination_token="next-page-token",
     )
 
-    async def async_return():
-        return mock_response
-
-    mock_stub.ListFiles.return_value = async_return()
+    mock_stub.ListFiles = AsyncMock(return_value=mock_response)
 
     # Call list
     result = await client_with_mock_stub.files.list(limit=10, order="desc")
@@ -271,10 +307,7 @@ async def test_list_files_with_pagination(client_with_mock_stub: AsyncClient, mo
     """Test listing files with pagination token asynchronously."""
     mock_response = files_pb2.ListFilesResponse(data=[])
 
-    async def async_return():
-        return mock_response
-
-    mock_stub.ListFiles.return_value = async_return()
+    mock_stub.ListFiles = AsyncMock(return_value=mock_response)
 
     # Call list with pagination token
     await client_with_mock_stub.files.list(pagination_token="previous-token")
@@ -289,10 +322,7 @@ async def test_list_files_with_sort_by(client_with_mock_stub: AsyncClient, mock_
     """Test listing files with sort_by parameter asynchronously."""
     mock_response = files_pb2.ListFilesResponse(data=[])
 
-    async def async_return():
-        return mock_response
-
-    mock_stub.ListFiles.return_value = async_return()
+    mock_stub.ListFiles = AsyncMock(return_value=mock_response)
 
     # Call list with sort_by
     await client_with_mock_stub.files.list(sort_by="size", order="desc")
@@ -318,10 +348,7 @@ async def test_get_file(client_with_mock_stub: AsyncClient, mock_stub):
         created_at=created_at,
     )
 
-    async def async_return():
-        return mock_response
-
-    mock_stub.RetrieveFile.return_value = async_return()
+    mock_stub.RetrieveFile = AsyncMock(return_value=mock_response)
 
     # Call get
     result = await client_with_mock_stub.files.get("file-123")
@@ -345,10 +372,7 @@ async def test_delete_file(client_with_mock_stub: AsyncClient, mock_stub):
         deleted=True,
     )
 
-    async def async_return():
-        return mock_response
-
-    mock_stub.DeleteFile.return_value = async_return()
+    mock_stub.DeleteFile = AsyncMock(return_value=mock_response)
 
     # Call delete
     result = await client_with_mock_stub.files.delete("file-123")
@@ -475,23 +499,8 @@ async def test_batch_upload_success(client_with_mock_stub: AsyncClient, mock_stu
             temp_files.append(f.name)
 
     try:
-        # Mock successful responses for each file
-        call_count = 0
-
-        async def mock_upload(chunks):
-            nonlocal call_count
-            file_id = f"file-{call_count}"
-            call_count += 1
-            async for _ in chunks:
-                pass  # Consume chunks
-            return files_pb2.File(
-                id=file_id,
-                filename=f"batch_{call_count - 1}.txt",
-                size=100,
-                team_id="team-456",
-            )
-
-        mock_stub.UploadFile.side_effect = mock_upload
+        # Mock successful responses for each file using thread-safe handler
+        mock_stub.UploadFile.side_effect = create_mock_upload_handler()
 
         # Call batch_upload
         results = await client_with_mock_stub.files.batch_upload(temp_files)
@@ -522,27 +531,8 @@ async def test_batch_upload_with_partial_failures(client_with_mock_stub: AsyncCl
             temp_files.append(f.name)
 
     try:
-        # Mock responses - make files at indices 1 and 3 fail
-        call_count = 0
-
-        async def mock_upload(chunks):
-            nonlocal call_count
-            idx = call_count
-            call_count += 1
-            async for _ in chunks:
-                pass  # Consume chunks
-
-            if idx in [1, 3]:
-                raise RuntimeError(f"Upload failed for file {idx}")
-
-            return files_pb2.File(
-                id=f"file-{idx}",
-                filename=f"batch_{idx}.txt",
-                size=100,
-                team_id="team-456",
-            )
-
-        mock_stub.UploadFile.side_effect = mock_upload
+        # Mock responses - make files at indices 1 and 3 fail using thread-safe handler
+        mock_stub.UploadFile.side_effect = create_mock_upload_handler(fail_on_indices={1, 3})
 
         # Call batch_upload
         results = await client_with_mock_stub.files.batch_upload(temp_files)
@@ -577,23 +567,8 @@ async def test_batch_upload_with_callback(client_with_mock_stub: AsyncClient, mo
             temp_files.append(f.name)
 
     try:
-        # Mock successful responses
-        call_count = 0
-
-        async def mock_upload(chunks):
-            nonlocal call_count
-            file_id = f"file-{call_count}"
-            call_count += 1
-            async for _ in chunks:
-                pass
-            return files_pb2.File(
-                id=file_id,
-                filename=f"batch_{call_count - 1}.txt",
-                size=100,
-                team_id="team-456",
-            )
-
-        mock_stub.UploadFile.side_effect = mock_upload
+        # Mock successful responses using thread-safe handler
+        mock_stub.UploadFile.side_effect = create_mock_upload_handler()
 
         # Track callback invocations
         callback_calls = []
@@ -633,27 +608,8 @@ async def test_batch_upload_with_callback_and_failures(client_with_mock_stub: As
             temp_files.append(f.name)
 
     try:
-        # Mock responses - make file at index 2 fail
-        call_count = 0
-
-        async def mock_upload(chunks):
-            nonlocal call_count
-            idx = call_count
-            call_count += 1
-            async for _ in chunks:
-                pass
-
-            if idx == 2:
-                raise ValueError(f"Failed file {idx}")
-
-            return files_pb2.File(
-                id=f"file-{idx}",
-                filename=f"batch_{idx}.txt",
-                size=100,
-                team_id="team-456",
-            )
-
-        mock_stub.UploadFile.side_effect = mock_upload
+        # Mock responses - make file at index 2 fail using thread-safe handler
+        mock_stub.UploadFile.side_effect = create_mock_upload_handler(fail_on_indices={2})
 
         # Track callback invocations
         success_calls = []
@@ -676,8 +632,8 @@ async def test_batch_upload_with_callback_and_failures(client_with_mock_stub: As
         # Verify failure callback
         idx, _file, error = failure_calls[0]
         assert idx == 2
-        assert isinstance(error, ValueError)
-        assert "Failed file 2" in str(error)
+        assert isinstance(error, RuntimeError)
+        assert "Upload failed for file 2" in str(error)
 
     finally:
         for temp_file in temp_files:
@@ -695,23 +651,8 @@ async def test_batch_upload_custom_batch_size(client_with_mock_stub: AsyncClient
             temp_files.append(f.name)
 
     try:
-        # Mock successful responses
-        call_count = 0
-
-        async def mock_upload(chunks):
-            nonlocal call_count
-            file_id = f"file-{call_count}"
-            call_count += 1
-            async for _ in chunks:
-                pass
-            return files_pb2.File(
-                id=file_id,
-                filename=f"batch_{call_count - 1}.txt",
-                size=100,
-                team_id="team-456",
-            )
-
-        mock_stub.UploadFile.side_effect = mock_upload
+        # Mock successful responses using thread-safe handler
+        mock_stub.UploadFile.side_effect = create_mock_upload_handler()
 
         # Call batch_upload with small batch size
         results = await client_with_mock_stub.files.batch_upload(temp_files, batch_size=3)
@@ -732,20 +673,17 @@ async def test_batch_upload_empty_list(client_with_mock_stub: AsyncClient):
         await client_with_mock_stub.files.batch_upload([])
 
 
-@mock.patch("xai_sdk.aio.files.tracer")
+@patch("xai_sdk.aio.files.tracer")
 @pytest.mark.asyncio
 async def test_upload_creates_span_with_correct_attributes(
-    mock_tracer: mock.MagicMock, client_with_mock_stub: AsyncClient, mock_stub
+    mock_tracer: MagicMock, client_with_mock_stub: AsyncClient, mock_stub
 ):
-    mock_span = mock.MagicMock()
+    mock_span = MagicMock()
     mock_tracer.start_as_current_span.return_value.__enter__.return_value = mock_span
 
     mock_response = files_pb2.File(id="file-123", filename="test.txt", size=12, team_id="team-456")
 
-    async def async_return():
-        return mock_response
-
-    mock_stub.UploadFile.return_value = async_return()
+    mock_stub.UploadFile = AsyncMock(return_value=mock_response)
 
     result = await client_with_mock_stub.files.upload(b"data", filename="test.txt")
 
@@ -762,20 +700,17 @@ async def test_upload_creates_span_with_correct_attributes(
     mock_span.set_attribute.assert_any_call("file.filename", result.filename)
 
 
-@mock.patch("xai_sdk.aio.files.tracer")
+@patch("xai_sdk.aio.files.tracer")
 @pytest.mark.asyncio
 async def test_delete_creates_span_with_correct_attributes(
-    mock_tracer: mock.MagicMock, client_with_mock_stub: AsyncClient, mock_stub
+    mock_tracer: MagicMock, client_with_mock_stub: AsyncClient, mock_stub
 ):
-    mock_span = mock.MagicMock()
+    mock_span = MagicMock()
     mock_tracer.start_as_current_span.return_value.__enter__.return_value = mock_span
 
     mock_response = files_pb2.DeleteFileResponse(id="file-456", deleted=True)
 
-    async def async_return():
-        return mock_response
-
-    mock_stub.DeleteFile.return_value = async_return()
+    mock_stub.DeleteFile = AsyncMock(return_value=mock_response)
 
     result = await client_with_mock_stub.files.delete("file-456")
 

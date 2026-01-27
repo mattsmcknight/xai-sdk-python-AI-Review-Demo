@@ -1,3 +1,5 @@
+"""Tests for sync image generation API (base64, URL, batch sampling)."""
+
 from unittest import mock
 
 import pytest

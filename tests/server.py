@@ -42,10 +42,16 @@ from xai_sdk.proto import (
     usage_pb2,
 )
 
-# All valid requests should use this API key.
-API_KEY = "123"
-MANAGEMENT_API_KEY = "456"
-IMAGE_PATH = "test.jpg"
+# Test credentials for authenticating with the mock server.
+# These are intentionally simple, non-sensitive values for testing purposes only.
+TEST_API_KEY = "test-api-key-123"
+TEST_MANAGEMENT_API_KEY = "test-management-api-key-456"
+TEST_IMAGE_PATH = "test.jpg"
+
+# Backward-compatible aliases for existing test code
+API_KEY = TEST_API_KEY
+MANAGEMENT_API_KEY = TEST_MANAGEMENT_API_KEY
+IMAGE_PATH = TEST_IMAGE_PATH
 
 
 def read_image() -> bytes:
@@ -1393,6 +1399,8 @@ class TestServer(threading.Thread):
         self._store = in_memory_store
         self._server = grpc.server(futures.ThreadPoolExecutor(max_workers=1))
         self._server.add_insecure_port(f"127.0.0.1:{self._port}")
+        self._grpc_started = False
+        self._image_server_started = False
 
         self._image_port = portpicker.pick_unused_port()
         self._image_server = http.server.HTTPServer(("", self._image_port), ImageHandler)
@@ -1409,13 +1417,42 @@ class TestServer(threading.Thread):
         files_pb2_grpc.add_FilesServicer_to_server(FilesServicer(self._store), self._server)
 
     def stop(self):
-        self._image_server.shutdown()
-        self._server.stop(grace=1.0)
+        """Stop both servers with proper error handling to ensure cleanup."""
+        errors = []
+
+        # Stop image server first (it's the blocking component in run())
+        try:
+            self._image_server.shutdown()
+        except Exception as e:
+            errors.append(f"Failed to shutdown image server: {e}")
+
+        # Always attempt to stop gRPC server even if image server shutdown failed
+        try:
+            self._server.stop(grace=1.0)
+        except Exception as e:
+            errors.append(f"Failed to stop gRPC server: {e}")
+
+        if errors:
+            # Log but don't raise - this is test cleanup code
+            import sys
+
+            print(f"TestServer cleanup errors: {'; '.join(errors)}", file=sys.stderr)
 
     def run(self):
-        self._server.start()
-        self._image_server.serve_forever()
-        self._server.wait_for_termination()
+        """Run both servers with proper error handling and cleanup."""
+        try:
+            self._server.start()
+            self._grpc_started = True
+            self._image_server_started = True
+            self._image_server.serve_forever()
+        except Exception as e:
+            import sys
+
+            print(f"TestServer run error: {e}", file=sys.stderr)
+        finally:
+            # Ensure gRPC server terminates when image server stops
+            if self._grpc_started:
+                self._server.stop(grace=0)
 
 
 class TestManagementServer(threading.Thread):
@@ -1424,15 +1461,32 @@ class TestManagementServer(threading.Thread):
         self._port = port
         self._server = grpc.server(futures.ThreadPoolExecutor(max_workers=1))
         self._server.add_insecure_port(f"127.0.0.1:{self._port}")
+        self._grpc_server_started = False
 
         collections_pb2_grpc.add_CollectionsServicer_to_server(CollectionsServicer(in_memory_store), self._server)
 
     def stop(self):
-        self._server.stop(grace=1.0)
+        """Stop the gRPC server with proper error handling."""
+        try:
+            self._server.stop(grace=1.0)
+        except Exception as e:
+            import sys
+
+            print(f"TestManagementServer cleanup error: {e}", file=sys.stderr)
 
     def run(self):
-        self._server.start()
-        self._server.wait_for_termination()
+        """Run the server with proper error handling."""
+        try:
+            self._server.start()
+            self._grpc_server_started = True
+            self._server.wait_for_termination()
+        except Exception as e:
+            import sys
+
+            print(f"TestManagementServer run error: {e}", file=sys.stderr)
+        finally:
+            if self._grpc_server_started:
+                self._server.stop(grace=0)
 
 
 @contextlib.contextmanager
@@ -1449,8 +1503,13 @@ def run_test_server(
         server.start()
         yield port
     finally:
+        # Stop server first, then join with timeout to avoid hanging
         server.stop()
-        server.join()
+        server.join(timeout=5.0)
+        if server.is_alive():
+            import sys
+
+            print("Warning: TestServer thread did not terminate within timeout", file=sys.stderr)
 
 
 @contextlib.contextmanager
@@ -1464,5 +1523,10 @@ def run_test_management_server(
         server.start()
         yield port
     finally:
+        # Stop server first, then join with timeout to avoid hanging
         server.stop()
-        server.join()
+        server.join(timeout=5.0)
+        if server.is_alive():
+            import sys
+
+            print("Warning: TestManagementServer thread did not terminate within timeout", file=sys.stderr)

@@ -44,7 +44,9 @@ class Client(BaseClient):
         api_key = api_key or os.getenv("XAI_API_KEY")
         if not api_key:
             raise ValueError(
-                "Trying to read the xAI API key from the XAI_API_KEY environment variable but it doesn't exist."
+                "xAI API key not found. "
+                "Either pass 'api_key' to the Client constructor or set the XAI_API_KEY environment variable. "
+                "You can obtain an API key from the xAI console at https://console.x.ai"
             )
 
         self._api_channel = self._make_grpc_channel(

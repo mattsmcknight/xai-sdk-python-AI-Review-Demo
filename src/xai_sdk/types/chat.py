@@ -1,4 +1,13 @@
-from typing import Literal, TypeAlias, Union
+"""Chat type aliases and mappings.
+
+This module defines type aliases for chat-related parameters. Proto types
+(e.g., chat_pb2.Content) are intentionally part of the public API to provide
+full access to all protobuf fields. Use helper functions like text(), image(),
+and file() from xai_sdk.chat for convenient construction without direct proto imports.
+"""
+from __future__ import annotations
+
+from typing import Literal, TypeAlias
 
 from ..proto import chat_pb2
 
@@ -14,11 +23,25 @@ __all__ = [
 
 ReasoningEffort: TypeAlias = Literal["low", "high"]
 ImageDetail: TypeAlias = Literal["auto", "low", "high"]
-Content: TypeAlias = Union[str, chat_pb2.Content]
+Content: TypeAlias = str | chat_pb2.Content
 ToolMode: TypeAlias = Literal["auto", "none", "required"]
 
 
-# json_schema purposefully omitted, since the `parse` method should be used when needing json_schema responses.
+# ResponseFormat Type Alias
+# --------------------------
+# NOTE: "json_schema" is intentionally NOT included in this type alias.
+#
+# For structured JSON output with schema validation, use the `parse()` method
+# on ChatCompletionBuilder instead. The parse method provides:
+#   - Automatic schema generation from Pydantic models
+#   - Type-safe response parsing
+#   - Better developer experience than raw json_schema
+#
+# Example:
+#   response, data = client.chat.build(...).parse(MyModel)
+#
+# See: xai_sdk.sync.chat.ChatCompletionBuilder.parse()
+#      xai_sdk.aio.chat.ChatCompletionBuilder.parse()
 ResponseFormat: TypeAlias = Literal["text", "json_object"]
 
 IncludeOption: TypeAlias = Literal[

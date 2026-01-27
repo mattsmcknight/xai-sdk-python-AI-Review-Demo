@@ -1,3 +1,5 @@
+"""Tests for async batch processing API (create, add requests, results)."""
+
 import grpc
 import pytest
 import pytest_asyncio

@@ -1,3 +1,5 @@
+"""Tests for async collections API (document management, search, embeddings)."""
+
 # ruff noqa: DTZ005
 
 
@@ -18,8 +20,43 @@ from xai_sdk.proto import collections_pb2, shared_pb2, types_pb2
 from .. import server
 
 
+# =============================================================================
+# Fixture Scoping Rationale
+# =============================================================================
+#
+# These fixtures use session scope despite InMemoryStore being mutable. This is
+# intentional and safe for the following reasons:
+#
+# 1. PERFORMANCE: Starting gRPC servers is expensive (threading, port allocation).
+#    Session scope avoids this overhead for each test.
+#
+# 2. TEST ISOLATION BY DESIGN: Tests are designed to be additive:
+#    - Collections/documents are created with uuid.uuid4() names (no collisions)
+#    - Assertions use >= comparisons, not exact counts
+#    - Initial seed data ("test-collection-1", "test-collection-2") is preserved
+#    - Tests don't delete seed data that other tests depend on
+#
+# 3. CLEANUP: store.clear() in teardown ensures full cleanup after session.
+#
+# If tests are added that require clean state (e.g., testing exact counts or
+# deletion of seed data), consider either:
+#    - Using function-scoped fixtures for those specific tests
+#    - Creating a separate fixture with function scope
+#    - Resetting specific store dictionaries in test setup
+# =============================================================================
+
+
 @pytest.fixture(scope="session")
 def in_memory_store():
+    """Session-scoped in-memory store shared across all collection tests.
+
+    Session scope is used because:
+    - Starting gRPC servers is expensive
+    - Tests are designed to be additive (use UUIDs, >= assertions)
+    - The store is cleared after the session completes
+
+    See module-level docstring for full rationale.
+    """
     store = server.InMemoryStore()
     yield store
     store.clear()
@@ -27,12 +64,22 @@ def in_memory_store():
 
 @pytest.fixture(scope="session")
 def management_server(in_memory_store: server.InMemoryStore):
+    """Session-scoped management server that initializes seed data in the store.
+
+    The CollectionsServicer.__init__ populates the store with test-collection-1,
+    test-collection-2, and associated documents on first connection.
+    """
     with server.run_test_management_server(in_memory_store=in_memory_store) as management_port:
         yield management_port
 
 
 @pytest_asyncio.fixture(scope="session")
 async def client(management_server: int, in_memory_store: server.InMemoryStore):
+    """Session-scoped async client connected to the test servers.
+
+    Shares the InMemoryStore with both the main server and management server,
+    enabling tests to verify end-to-end behavior with shared state.
+    """
     with server.run_test_server(in_memory_store=in_memory_store) as port:
         yield AsyncClient(
             api_host=f"localhost:{port}",
@@ -551,7 +598,7 @@ async def test_add_existing_document_to_collection(client: AsyncClient):
     await client.collections.add_existing_document(
         "test-collection-1",
         document_metadata.file_metadata.file_id,
-        fields,
+        fields=fields,
     )
 
     response = await client.collections.get_document(

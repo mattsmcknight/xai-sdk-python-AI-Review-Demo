@@ -1,10 +1,35 @@
+"""Search configuration types for the xAI SDK.
+
+Design Note - Dataclass vs TypedDict Choice:
+    This module uses @dataclass for SearchParameters. The choice between dataclass
+    and TypedDict in this SDK follows these guidelines:
+
+    Use dataclass when:
+    - The type is constructed via a constructor with keyword arguments
+    - Default values are needed (dataclass provides clean syntax)
+    - The type has methods (conversion, validation, etc.)
+    - The type represents a "configuration object" the user instantiates
+
+    Use TypedDict when:
+    - Values are typically created as inline dict literals
+    - The type is passed directly to APIs expecting dict-like objects
+    - Maximum compatibility with existing dict-based code is needed
+    - The type represents "data transfer" rather than "configuration"
+
+    SearchParameters uses dataclass because users construct it with keyword
+    arguments, it benefits from default values, and it contains internal
+    conversion methods (_to_proto). This provides a cleaner user experience
+    than TypedDict for this use case.
+
+    See also: collections.py for TypedDict examples (FieldDefinition, etc.)
+"""
+
 import datetime
 from dataclasses import dataclass
 from typing import Literal, Optional, Sequence
 
-from google.protobuf.timestamp_pb2 import Timestamp
-
 from .proto import chat_pb2
+from ._conversions import datetime_to_timestamp
 
 __all__ = [
     "SearchParameters",
@@ -21,6 +46,12 @@ SearchMode = Literal["auto", "on", "off"]
 @dataclass
 class SearchParameters:
     """Parameters for configuring search behavior in a chat request.
+
+    Design Note:
+        This uses dataclass rather than TypedDict because SearchParameters is
+        typically constructed via the constructor with keyword arguments, benefits
+        from default values, and includes internal conversion methods. Dataclass
+        provides cleaner syntax for this use case.
 
     This class allows customization of search functionality when using models that support
     searching external sources for information. You can specify which sources to search,
@@ -74,18 +105,15 @@ class SearchParameters:
     max_search_results: Optional[int] = None
 
     def _to_proto(self) -> chat_pb2.SearchParameters:
-        """Converts the search parameters to a chat_pb2.SearchParameters proto."""
-        from_date_pb = Timestamp()
-        to_date_pb = Timestamp()
+        """Converts the search parameters to a chat_pb2.SearchParameters proto.
 
-        if self.from_date is not None:
-            from_date_pb.FromDatetime(self.from_date)
-        if self.to_date is not None:
-            to_date_pb.FromDatetime(self.to_date)
-
+        This is an internal method used by the SDK to convert user-friendly
+        SearchParameters to the underlying protobuf format. Not intended for
+        direct use by SDK consumers.
+        """
         return chat_pb2.SearchParameters(
-            from_date=from_date_pb if self.from_date is not None else None,
-            to_date=to_date_pb if self.to_date is not None else None,
+            from_date=datetime_to_timestamp(self.from_date),
+            to_date=datetime_to_timestamp(self.to_date),
             max_search_results=self.max_search_results,
             return_citations=self.return_citations,
             mode=self._search_mode_to_proto(self.mode),

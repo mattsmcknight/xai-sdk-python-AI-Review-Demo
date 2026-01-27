@@ -2,6 +2,8 @@ import datetime
 import time
 from typing import Optional
 
+from .exceptions import XAIPollingTimeoutError
+
 
 class PollTimer:
     """Utility for making sure the request timeout is not exceeded when polling.
@@ -30,10 +32,15 @@ class PollTimer:
             Time to sleep until the next poll.
 
         Raises:
-            TimeoutError when the total polling time is used up.
+            XAIPollingTimeoutError: When the total polling time is used up.
         """
         runtime = time.time() - self._start
         if runtime > self._timeout.total_seconds():
-            raise TimeoutError(f"Polling timed out after {runtime} seconds.")
+            raise XAIPollingTimeoutError(
+                f"Polling timed out after {runtime:.1f} seconds "
+                f"(configured timeout: {self._timeout.total_seconds():.1f}s). "
+                "The operation may still be processing on the server. "
+                "Consider increasing the timeout parameter if your operation requires more time."
+            )
         else:
             return min(self._timeout.total_seconds() - runtime, self._interval.total_seconds())

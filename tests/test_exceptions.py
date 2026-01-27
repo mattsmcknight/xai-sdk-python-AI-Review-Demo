@@ -11,7 +11,9 @@ from xai_sdk.exceptions import (
     XAIError,
     XAINotFoundError,
     XAIPermissionDeniedError,
+    XAIPollingTimeoutError,
     XAIRateLimitError,
+    XAIRequestExpiredError,
     XAIServiceError,
     XAITimeoutError,
     XAIValidationError,
@@ -36,6 +38,8 @@ class TestExceptionHierarchy:
         assert XAINotFoundError is not None
         assert XAITimeoutError is not None
         assert XAIServiceError is not None
+        assert XAIRequestExpiredError is not None
+        assert XAIPollingTimeoutError is not None
 
     def test_all_exceptions_inherit_from_xai_error(self):
         """All SDK exceptions should inherit from XAIError."""
@@ -47,9 +51,15 @@ class TestExceptionHierarchy:
             XAINotFoundError,
             XAITimeoutError,
             XAIServiceError,
+            XAIRequestExpiredError,
+            XAIPollingTimeoutError,
         ]
         for exc_class in exceptions:
             assert issubclass(exc_class, XAIError), f"{exc_class.__name__} should inherit from XAIError"
+
+    def test_polling_timeout_inherits_from_timeout_error(self):
+        """XAIPollingTimeoutError should also inherit from XAITimeoutError."""
+        assert issubclass(XAIPollingTimeoutError, XAITimeoutError)
 
     def test_exceptions_can_be_raised_with_message(self):
         """All exceptions should be raisable with a message."""
@@ -62,6 +72,8 @@ class TestExceptionHierarchy:
             XAINotFoundError,
             XAITimeoutError,
             XAIServiceError,
+            XAIRequestExpiredError,
+            XAIPollingTimeoutError,
         ]
         for exc_class in exceptions:
             with pytest.raises(exc_class) as exc_info:
@@ -78,6 +90,8 @@ class TestExceptionHierarchy:
             XAINotFoundError,
             XAITimeoutError,
             XAIServiceError,
+            XAIRequestExpiredError,
+            XAIPollingTimeoutError,
         ]
         for exc_class in exceptions:
             try:
@@ -180,6 +194,34 @@ class TestTranslateGrpcError:
         # None is falsy, so it should use str(error)
         assert str(result) == "<RpcError: NOT_FOUND>"
 
+    def test_metadata_preserved_from_grpc_error(self):
+        """Trailing metadata from gRPC error should be preserved in exception."""
+        error = self._make_mock_rpc_error(grpc.StatusCode.RESOURCE_EXHAUSTED, "Rate limited")
+        # Add trailing metadata
+        error.trailing_metadata.return_value = [
+            ("x-request-id", "req-123"),
+            ("x-rate-limit-remaining", "0"),
+        ]
+        result = translate_grpc_error(error)
+        assert result.grpc_code == grpc.StatusCode.RESOURCE_EXHAUSTED
+        assert result.grpc_metadata == {
+            "x-request-id": "req-123",
+            "x-rate-limit-remaining": "0",
+        }
+        assert result.request_id == "req-123"
+
+    def test_exception_metadata_attributes(self):
+        """XAIError should have metadata attributes available."""
+        exc = XAIError(
+            "test message",
+            grpc_code=grpc.StatusCode.INTERNAL,
+            grpc_metadata={"x-request-id": "req-456", "custom-header": "value"},
+        )
+        assert exc.message == "test message"
+        assert exc.grpc_code == grpc.StatusCode.INTERNAL
+        assert exc.grpc_metadata == {"x-request-id": "req-456", "custom-header": "value"}
+        assert exc.request_id == "req-456"
+
 
 class TestExceptionExports:
     """Tests for exception exports from the package."""
@@ -194,6 +236,8 @@ class TestExceptionExports:
         assert hasattr(xai_sdk, "XAINotFoundError")
         assert hasattr(xai_sdk, "XAITimeoutError")
         assert hasattr(xai_sdk, "XAIServiceError")
+        assert hasattr(xai_sdk, "XAIRequestExpiredError")
+        assert hasattr(xai_sdk, "XAIPollingTimeoutError")
         assert hasattr(xai_sdk, "translate_grpc_error")
 
     def test_exceptions_in_package_all(self):
@@ -206,4 +250,6 @@ class TestExceptionExports:
         assert "XAINotFoundError" in xai_sdk.__all__
         assert "XAITimeoutError" in xai_sdk.__all__
         assert "XAIServiceError" in xai_sdk.__all__
+        assert "XAIRequestExpiredError" in xai_sdk.__all__
+        assert "XAIPollingTimeoutError" in xai_sdk.__all__
         assert "translate_grpc_error" in xai_sdk.__all__

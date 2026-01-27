@@ -1,3 +1,5 @@
+"""Tests for sync authentication API (API key info retrieval)."""
+
 from unittest import mock
 
 import pytest
@@ -10,6 +12,12 @@ from .. import server
 
 @pytest.fixture(scope="session")
 def test_client():
+    """Session-scoped client fixture for auth tests.
+
+    Using session scope to share the client and underlying server across all tests
+    in this module. This is safe because auth tests are read-only operations that
+    don't modify server state.
+    """
     with server.run_test_server() as port:
         yield Client(api_key=server.API_KEY, api_host=f"localhost:{port}")
 

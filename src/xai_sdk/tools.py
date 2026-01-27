@@ -1,10 +1,45 @@
+"""Server-side tool configuration helpers.
+
+This module provides helper functions for configuring server-side tools that
+the model can use during chat completions. These tools enable the model to
+access external data sources and capabilities.
+
+Available tools:
+- web_search(): Configure web search parameters (domains, date ranges, location)
+- x_search(): Configure X (Twitter) search parameters (handles, date ranges)
+- code_execution(): Enable code execution capabilities
+- collections_search(): Search document collections
+- mcp(): Configure MCP (Model Context Protocol) tools
+
+Note on module organization:
+- tools.py (this module): Server-side tool configuration for model capabilities
+- chat.py: Message construction helpers (user, assistant, tool, tool_result)
+  and client-side tool definitions for function calling
+
+Example:
+    ```python
+    from xai_sdk.tools import web_search, x_search
+    from xai_sdk.chat import user, tool
+
+    chat = client.chat.create(
+        model="grok-3",
+        messages=[user("What's happening on X today?")],
+        tools=[
+            web_search(allowed_domains=["example.com"]),
+            x_search(allowed_x_handles=["xai"]),
+            tool(name="my_function", parameters={...}),  # Client-side tool
+        ],
+    )
+    ```
+"""
+from __future__ import annotations
+
 import datetime
-from typing import Optional, Union
+from typing import Optional
 
-from google.protobuf.timestamp_pb2 import Timestamp
-
-from xai_sdk.collections import DocumentRetrievalMode
-from xai_sdk.proto import chat_pb2, documents_pb2
+from .collections import DocumentRetrievalMode
+from .proto import chat_pb2, documents_pb2
+from ._conversions import datetime_to_timestamp
 
 __all__ = [
     "web_search",
@@ -135,18 +170,10 @@ def x_search(
         )
         ```
     """
-    from_date_pb = Timestamp()
-    to_date_pb = Timestamp()
-
-    if from_date is not None:
-        from_date_pb.FromDatetime(from_date)
-    if to_date is not None:
-        to_date_pb.FromDatetime(to_date)
-
     return chat_pb2.Tool(
         x_search=chat_pb2.XSearch(
-            from_date=from_date_pb if from_date is not None else None,
-            to_date=to_date_pb if to_date is not None else None,
+            from_date=datetime_to_timestamp(from_date),
+            to_date=datetime_to_timestamp(to_date),
             allowed_x_handles=allowed_x_handles,
             excluded_x_handles=excluded_x_handles,
             enable_image_understanding=enable_image_understanding,
@@ -181,12 +208,10 @@ def collections_search(
     *,
     instructions: Optional[str] = None,
     retrieval_mode: Optional[
-        Union[
-            DocumentRetrievalMode,
-            documents_pb2.HybridRetrieval,
-            documents_pb2.SemanticRetrieval,
-            documents_pb2.KeywordRetrieval,
-        ]
+        DocumentRetrievalMode
+        | documents_pb2.HybridRetrieval
+        | documents_pb2.SemanticRetrieval
+        | documents_pb2.KeywordRetrieval
     ] = None,
 ) -> chat_pb2.Tool:
     """Creates a server-side tool for collections search, typically used in agentic requests.

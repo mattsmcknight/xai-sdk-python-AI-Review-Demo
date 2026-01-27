@@ -1,9 +1,7 @@
 from typing import Sequence
 
-from opentelemetry.trace import SpanKind
-
 from ..proto import tokenize_pb2
-from ..telemetry import get_tracer
+from ..telemetry import SpanKind, get_tracer
 from ..tokenizer import BaseClient
 
 tracer = get_tracer(__name__)

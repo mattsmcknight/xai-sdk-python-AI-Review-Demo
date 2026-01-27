@@ -1,3 +1,5 @@
+"""Tests for async models API (list language, embedding, and image models)."""
+
 from unittest import mock
 
 import pytest

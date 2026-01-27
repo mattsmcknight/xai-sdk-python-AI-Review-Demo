@@ -58,7 +58,7 @@ def function_calling(client: Client) -> None:
             for tool_call in response.tool_calls:
                 tool_args = json.loads(tool_call.function.arguments)
                 result = get_weather(tool_args["city"], tool_args["units"])
-                chat.append(tool_result(result))
+                chat.append(tool_result(result, tool_call_id=tool_call.id))
 
             response = chat.sample()
             print()
@@ -116,7 +116,7 @@ def function_calling_streaming(client: Client) -> None:
                 # Validate the tool call arguments as a Pydantic model and get proper type checking.
                 request = GetWeatherRequest.model_validate_json(tool_call.function.arguments)
                 result = get_weather(request)
-                conversation.append(tool_result(result))
+                conversation.append(tool_result(result, tool_call_id=tool_call.id))
 
             stream = conversation.stream()
             last_response = None

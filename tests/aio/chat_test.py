@@ -1,3 +1,5 @@
+"""Tests for async chat completions API (streaming, tools, structured output)."""
+
 import json
 from datetime import datetime, timezone
 from typing import Union
@@ -38,10 +40,19 @@ def test_server_port():
         yield port
 
 
+# Fixture Graph Design Decision:
+# The test_server_port fixture above is intentionally synchronous while this client
+# fixture is async. This separation exists because:
+# 1. Server lifecycle (start/stop) is synchronous infrastructure - no async benefit
+# 2. AsyncClient requires async context for proper initialization patterns
+# 3. pytest-asyncio handles sync->async fixture dependencies transparently
+# Both fixtures use session scope to share the server and client across all tests,
+# avoiding the overhead of server restart and client reconnection per test.
 @pytest_asyncio.fixture(scope="session")
 async def client(test_server_port: int):
     client = AsyncClient(api_key=server.API_KEY, api_host=f"localhost:{test_server_port}")
     yield client
+    await client.close()
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -1351,6 +1362,16 @@ async def test_multi_turn_conversation_creates_multiple_spans_with_same_conversa
     assert first_call_attributes["gen_ai.conversation.id"] == conversation_id
     second_call_attributes = call_args_list[1].kwargs["attributes"]
     assert second_call_attributes["gen_ai.conversation.id"] == conversation_id
+
+
+# Synchronous Test Functions in Async Test File:
+# The following tests are intentionally synchronous (def, not async def) because they
+# test the synchronous .create() method and related configuration helpers. These methods
+# build Chat request objects without performing any async I/O operations - the actual
+# network calls happen later via async methods like sample(), stream(), etc.
+# Since no await is needed, marking these as async would add unnecessary overhead
+# and obscure their synchronous nature. pytest-asyncio handles the sync/async fixture
+# dependency (AsyncClient) transparently.
 
 
 @pytest.mark.parametrize(

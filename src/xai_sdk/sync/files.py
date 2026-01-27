@@ -1,8 +1,8 @@
+from __future__ import annotations
+
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import BinaryIO, Optional, Sequence, Union
-
-from opentelemetry.trace import SpanKind
+from typing import BinaryIO, Optional, Sequence
 
 from ..files import (
     BaseClient,
@@ -17,10 +17,13 @@ from ..files import (
     _sort_by_to_pb,
 )
 from ..proto import files_pb2
-from ..telemetry import get_tracer
-from ..telemetry.config import should_disable_sensitive_attributes
+from ..telemetry import SpanKind, get_tracer, should_disable_sensitive_attributes
 
 tracer = get_tracer(__name__)
+
+# Default number of concurrent uploads for batch operations.
+# This balances throughput with resource usage and API rate limits.
+DEFAULT_BATCH_SIZE = 50
 
 
 class Client(BaseClient):
@@ -28,7 +31,7 @@ class Client(BaseClient):
 
     def upload(
         self,
-        file: Union[str, bytes, BinaryIO],
+        file: str | bytes | BinaryIO,
         *,
         filename: Optional[str] = None,
         on_progress: Optional[ProgressCallback] = None,
@@ -62,6 +65,12 @@ class Client(BaseClient):
             FileNotFoundError: If `file` is a path that doesn't exist.
             ValueError: If `filename` is required but not provided.
             IOError: If there's an error reading the file.
+            grpc.RpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - RESOURCE_EXHAUSTED: Rate limit exceeded.
+                - INVALID_ARGUMENT: Invalid request parameters.
+                - UNAVAILABLE: Service temporarily unavailable.
 
         Examples:
             >>> # Upload from file path
@@ -127,11 +136,11 @@ class Client(BaseClient):
 
     def batch_upload(
         self,
-        files: Sequence[Union[str, BinaryIO]],
+        files: Sequence[str | BinaryIO],
         *,
-        batch_size: int = 50,
+        batch_size: int = DEFAULT_BATCH_SIZE,
         on_file_complete: Optional[BatchUploadCallback] = None,
-    ) -> dict[int, Union[files_pb2.File, BaseException]]:
+    ) -> dict[int, files_pb2.File | BaseException]:
         """Batch upload multiple files using concurrent threads.
 
         This method always handles partial failures gracefully - if some uploads fail, the successful
@@ -151,6 +160,13 @@ class Client(BaseClient):
         Returns:
             Dictionary mapping file indices (0-based position in input list) to results.
             Successful uploads map to File protos, failed uploads map to BaseException objects.
+
+        Raises:
+            ValueError: If `files` is empty.
+
+        Note:
+            Individual upload failures are captured in the results dictionary as exceptions
+            rather than being raised. This allows partial success when uploading multiple files.
 
         Examples:
             >>> # Upload multiple files from paths
@@ -187,9 +203,9 @@ class Client(BaseClient):
         if len(files) == 0:
             raise ValueError("files cannot be empty - please provide at least one file to upload")
 
-        results: dict[int, Union[files_pb2.File, BaseException]] = {}
+        results: dict[int, files_pb2.File | BaseException] = {}
 
-        def upload_file(index: int, file: Union[str, BinaryIO]) -> tuple[int, Union[files_pb2.File, BaseException]]:
+        def upload_file(index: int, file: str | BinaryIO) -> tuple[int, files_pb2.File | BaseException]:
             """Upload a single file and return its index and result."""
             try:
                 result = self.upload(file)
@@ -226,6 +242,13 @@ class Client(BaseClient):
 
         Returns:
             A ListFilesResponse containing the list of files and optional pagination token.
+
+        Raises:
+            grpc.RpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - RESOURCE_EXHAUSTED: Rate limit exceeded.
+                - UNAVAILABLE: Service temporarily unavailable.
         """
         request = files_pb2.ListFilesRequest()
 
@@ -248,6 +271,13 @@ class Client(BaseClient):
 
         Returns:
             A File proto containing metadata about the file.
+
+        Raises:
+            grpc.RpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - NOT_FOUND: File with the specified ID does not exist.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - UNAVAILABLE: Service temporarily unavailable.
         """
         request = files_pb2.RetrieveFileRequest(file_id=file_id)
         return self._stub.RetrieveFile(request)
@@ -260,6 +290,13 @@ class Client(BaseClient):
 
         Returns:
             A DeleteFileResponse indicating whether the deletion was successful.
+
+        Raises:
+            grpc.RpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - NOT_FOUND: File with the specified ID does not exist.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - UNAVAILABLE: Service temporarily unavailable.
         """
         request = files_pb2.DeleteFileRequest(file_id=file_id)
         with tracer.start_as_current_span(
@@ -286,6 +323,13 @@ class Client(BaseClient):
 
         Returns:
             The complete file content as bytes.
+
+        Raises:
+            grpc.RpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - NOT_FOUND: File with the specified ID does not exist.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - UNAVAILABLE: Service temporarily unavailable.
         """
         request = files_pb2.RetrieveFileContentRequest(file_id=file_id)
         chunks = self._stub.RetrieveFileContent(request)

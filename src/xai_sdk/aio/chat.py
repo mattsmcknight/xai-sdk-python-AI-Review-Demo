@@ -2,15 +2,16 @@ import asyncio
 import datetime
 import json
 import warnings
-from typing import AsyncIterator, Optional, Sequence, TypeVar
+from typing import AsyncIterator, Optional, TypeVar
 
-from opentelemetry.trace import SpanKind
 from pydantic import BaseModel
 
+from ..__about__ import __version__
 from ..chat import BaseChat, BaseChatClient, Chunk, Response
+from ..exceptions import XAIRequestExpiredError
 from ..poll_timer import PollTimer
 from ..proto import chat_pb2, deferred_pb2
-from ..telemetry import get_tracer
+from ..telemetry import SpanKind, get_tracer
 
 tracer = get_tracer(__name__)
 
@@ -21,7 +22,7 @@ class Client(BaseChatClient["Chat"]):
     def _make_chat(self, conversation_id: Optional[str], **settings) -> "Chat":
         return Chat(self._stub, conversation_id, **settings)
 
-    async def get_stored_completion(self, response_id: str) -> Sequence[Response]:
+    async def get_stored_completion(self, response_id: str) -> list[Response]:
         """Retrieves a stored chat completion response by its ID.
 
         This method fetches the a model completion by a given response_id.
@@ -39,9 +40,16 @@ class Client(BaseChatClient["Chat"]):
             response_id: The ID of the stored response to retrieve.
 
         Returns:
-            Sequence[Response]: A sequence of `Response` objects. Contains a single response for
+            list[Response]: A list of `Response` objects. Contains a single response for
                 responses generated with non-batch methods such as `sample()` or multiple responses for those generated
                 with batch methods such as `sample_batch()`.
+
+        Raises:
+            grpc.aio.AioRpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - NOT_FOUND: Response with the specified ID does not exist.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - UNAVAILABLE: Service temporarily unavailable.
 
         Example:
             >>> # Retrieve a previously stored response
@@ -65,6 +73,13 @@ class Client(BaseChatClient["Chat"]):
 
         Returns:
             str: The ID of the deleted response, confirming successful deletion.
+
+        Raises:
+            grpc.aio.AioRpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - NOT_FOUND: Response with the specified ID does not exist.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - UNAVAILABLE: Service temporarily unavailable.
 
         Example:
             >>> # Delete a stored response
@@ -95,6 +110,14 @@ class Chat(BaseChat):
             Response: A `Response` object containing the model's output, including the
                 content and metadata for the first (and only) choice.
 
+        Raises:
+            grpc.aio.AioRpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - RESOURCE_EXHAUSTED: Rate limit exceeded.
+                - INVALID_ARGUMENT: Invalid request parameters (e.g., invalid model name).
+                - UNAVAILABLE: Service temporarily unavailable.
+
         Example:
             >>> chat = client.chat.create(model="grok-3")
             >>> chat.append(user("Hello, how are you?"))
@@ -114,19 +137,31 @@ class Chat(BaseChat):
             span.set_attributes(self._make_span_response_attributes([response]))
             return response
 
-    async def sample_batch(self, n: int) -> Sequence[Response]:
+    async def sample_batch(self, n: int) -> list[Response]:
         """Asynchronously samples multiple chat completion responses in a single request.
 
+        .. deprecated::
+            This method will be deprecated in a future version release.
+            Use :meth:`sample` instead.
+
         This method requests `n` responses from the model for the current conversation
-        history and returns them as a sequence. It is useful for async scenarios where
+        history and returns them as a list. It is useful for async scenarios where
         multiple alternative responses are needed, such as exploring different model outputs.
 
         Args:
             n: The number of responses to generate.
 
         Returns:
-            Sequence[Response]: A sequence of `Response` objects, each representing one of
+            list[Response]: A list of `Response` objects, each representing one of
                 the `n` generated responses.
+
+        Raises:
+            grpc.aio.AioRpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - RESOURCE_EXHAUSTED: Rate limit exceeded.
+                - INVALID_ARGUMENT: Invalid request parameters (e.g., invalid model name).
+                - UNAVAILABLE: Service temporarily unavailable.
 
         Example:
             >>> chat = client.chat.create(model="grok-3")
@@ -168,6 +203,30 @@ class Chat(BaseChat):
                 - `Chunk`: A `Chunk` object containing the content and metadata of the
                     current chunk.
 
+        Note:
+            **Async Iterator Behavior:**
+
+            - **Single consumption**: The async iterator can only be consumed once. Attempting
+              to iterate a second time will yield no results.
+            - **Response accumulation**: The same `Response` object is yielded with each chunk
+              and accumulates content progressively. After iteration completes, this object
+              contains the full response.
+            - **Complete iteration recommended**: For proper resource cleanup and telemetry,
+              iterate through all chunks. Breaking out of the loop early is supported but
+              may leave the underlying stream partially consumed.
+            - **Memory efficiency**: Each chunk contains only the incremental content, while
+              the `Response` object maintains the complete accumulated state.
+            - **Async context**: This method returns an async iterator that must be consumed
+              with `async for`. The underlying gRPC stream is managed automatically.
+
+        Raises:
+            grpc.aio.AioRpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - RESOURCE_EXHAUSTED: Rate limit exceeded.
+                - INVALID_ARGUMENT: Invalid request parameters (e.g., invalid model name).
+                - UNAVAILABLE: Service temporarily unavailable.
+
         Example:
             >>> chat = client.chat.create(model="grok-3")
             >>> chat.append(user("Tell me a story"))
@@ -198,14 +257,18 @@ class Chat(BaseChat):
                 index = self._auto_detect_multi_output_mode(index, chunk.outputs)
                 response._index = index
 
-                response.process_chunk(chunk)
+                response._process_chunk(chunk)
                 chunk_obj = Chunk(chunk, index)
                 yield response, chunk_obj
 
             span.set_attributes(self._make_span_response_attributes([response]))
 
-    async def stream_batch(self, n: int) -> AsyncIterator[tuple[Sequence[Response], Sequence[Chunk]]]:
+    async def stream_batch(self, n: int) -> AsyncIterator[tuple[list[Response], list[Chunk]]]:
         """Asynchronously streams multiple chat completion responses.
+
+        .. deprecated::
+            This method will be deprecated in a future version release.
+            Use :meth:`stream` instead.
 
         This method streams `n` responses concurrently in a single request, yielding chunks
         for all responses as they arrive. It is useful for real-time async applications
@@ -216,12 +279,20 @@ class Chat(BaseChat):
             n: The number of responses to generate.
 
         Returns:
-            AsyncIterator[tuple[Sequence[Response], Sequence[Chunk]]]: An async iterator
+            AsyncIterator[tuple[list[Response], list[Chunk]]]: An async iterator
                 yielding tuples, each containing:
-                - `Sequence[Response]`: A sequence of `Response` objects, one for each of
+                - `list[Response]`: A list of `Response` objects, one for each of
                     the `n` responses, updated with each chunk.
-                - `Sequence[Chunk]`: A sequence of `Chunk` objects, one for each response,
+                - `list[Chunk]`: A list of `Chunk` objects, one for each response,
                     containing the content and metadata of the current chunk.
+
+        Raises:
+            grpc.aio.AioRpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - RESOURCE_EXHAUSTED: Rate limit exceeded.
+                - INVALID_ARGUMENT: Invalid request parameters (e.g., invalid model name).
+                - UNAVAILABLE: Service temporarily unavailable.
 
         Example:
             >>> chat = client.chat.create(model="grok-3")
@@ -257,7 +328,7 @@ class Chat(BaseChat):
                     )
                     first_chunk_received = True
 
-                responses[0].process_chunk(chunk)
+                responses[0]._process_chunk(chunk)
                 yield responses, [Chunk(chunk, i) for i in range(n)]
 
             span.set_attributes(self._make_span_response_attributes(responses))
@@ -279,6 +350,15 @@ class Chat(BaseChat):
                 - `Response`: The raw response object with the model's output and metadata.
                 - `T`: An instance of the provided Pydantic model, populated with the parsed
                     response data.
+
+        Raises:
+            grpc.aio.AioRpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - RESOURCE_EXHAUSTED: Rate limit exceeded.
+                - INVALID_ARGUMENT: Invalid request parameters (e.g., invalid model name).
+                - UNAVAILABLE: Service temporarily unavailable.
+            pydantic.ValidationError: If the response cannot be parsed into the specified model.
 
         Example:
             >>> from pydantic import BaseModel
@@ -335,7 +415,7 @@ class Chat(BaseChat):
                 server.
 
         Raises:
-            RuntimeError: If the deferred request expires.
+            XAIRequestExpiredError: If the deferred request expires before completion.
             ValueError: If an unknown deferred status is received.
         """
         timer = PollTimer(timeout, interval)
@@ -359,12 +439,21 @@ class Chat(BaseChat):
                         )
                         return r.response
                     case deferred_pb2.DeferredStatus.EXPIRED:
-                        raise RuntimeError("Deferred request expired.")
+                        raise XAIRequestExpiredError(
+                            "Deferred request expired before completion. "
+                            f"The server-side timeout was exceeded (default: 10 minutes). "
+                            "Consider increasing the timeout parameter or breaking into smaller requests. "
+                            "You may retry the request with fresh parameters."
+                        )
                     case deferred_pb2.DeferredStatus.PENDING:
                         await asyncio.sleep(timer.sleep_interval_or_raise())
                         continue
                     case unknown_status:
-                        raise ValueError(f"Unknown deferred status: {unknown_status}")
+                        raise ValueError(
+                            f"Unknown deferred status: {unknown_status}. "
+                            f"This may indicate a protocol mismatch. SDK version: {__version__}. "
+                            "Please report this issue at https://github.com/xai-org/xai-sdk-python/issues"
+                        )
 
     async def defer(
         self, *, timeout: Optional[datetime.timedelta] = None, interval: Optional[datetime.timedelta] = None
@@ -383,6 +472,16 @@ class Chat(BaseChat):
             Response: A `Response` object containing the model's output for the first (and
                 only) choice.
 
+        Raises:
+            XAIRequestExpiredError: If the deferred request expires before completion.
+            XAIPollingTimeoutError: If client-side polling times out.
+            grpc.aio.AioRpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - RESOURCE_EXHAUSTED: Rate limit exceeded.
+                - INVALID_ARGUMENT: Invalid request parameters (e.g., invalid model name).
+                - UNAVAILABLE: Service temporarily unavailable.
+
         Example:
             >>> chat = client.chat.create(model="grok-3")
             >>> chat.append(user("Hello"))
@@ -395,8 +494,12 @@ class Chat(BaseChat):
 
     async def defer_batch(
         self, n: int, *, timeout: Optional[datetime.timedelta] = None, interval: Optional[datetime.timedelta] = None
-    ) -> Sequence[Response]:
+    ) -> list[Response]:
         """Asynchronously samples multiple chat completion responses using polling.
+
+        .. deprecated::
+            This method will be deprecated in a future version release.
+            Use :meth:`defer` instead.
 
         This method uses an async deferred request with polling to handle unstable
         connections, generating `n` responses concurrently. It is useful for async batch
@@ -408,8 +511,18 @@ class Chat(BaseChat):
             interval: Optional interval between polling attempts, defaults to 100 milliseconds.
 
         Returns:
-            Sequence[Response]: A sequence of `Response` objects, each representing one of
+            list[Response]: A list of `Response` objects, each representing one of
                 the `n` generated responses.
+
+        Raises:
+            XAIRequestExpiredError: If the deferred request expires before completion.
+            XAIPollingTimeoutError: If client-side polling times out.
+            grpc.aio.AioRpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - RESOURCE_EXHAUSTED: Rate limit exceeded.
+                - INVALID_ARGUMENT: Invalid request parameters (e.g., invalid model name).
+                - UNAVAILABLE: Service temporarily unavailable.
 
         Example:
             >>> chat = client.chat.create(model="grok-3")

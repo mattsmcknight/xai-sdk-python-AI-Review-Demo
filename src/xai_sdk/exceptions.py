@@ -10,13 +10,16 @@ Example usage:
     client = Client()
     try:
         response = client.chat.create(model="grok-3").sample()
-    except XAIRateLimitError:
+    except XAIRateLimitError as e:
         # Handle rate limiting - maybe wait and retry
+        # Access metadata if available: e.request_id, e.grpc_metadata
         pass
     except XAIAuthenticationError:
         # Handle auth error - check API key
         pass
 """
+
+from typing import Any
 
 import grpc
 
@@ -26,7 +29,34 @@ class XAIError(Exception):
 
     All SDK-specific exceptions inherit from this class, allowing users
     to catch all xAI-related errors with a single except clause.
+
+    Attributes:
+        message: The error message.
+        grpc_code: The gRPC status code (if originating from gRPC).
+        grpc_metadata: Trailing metadata from the gRPC response (request IDs, etc.).
+        request_id: The request ID from server metadata (if available).
     """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        grpc_code: "grpc.StatusCode | None" = None,
+        grpc_metadata: "dict[str, Any] | None" = None,
+    ) -> None:
+        """Initialize the exception with message and optional gRPC metadata.
+
+        Args:
+            message: The error message.
+            grpc_code: The gRPC status code (optional).
+            grpc_metadata: Trailing metadata from the gRPC response (optional).
+        """
+        super().__init__(message)
+        self.message = message
+        self.grpc_code = grpc_code
+        self.grpc_metadata = grpc_metadata or {}
+        # Extract common metadata fields for convenience
+        self.request_id = self.grpc_metadata.get("x-request-id")
 
 
 class XAIAuthenticationError(XAIError):
@@ -87,17 +117,37 @@ class XAIServiceError(XAIError):
     """
 
 
+class XAIRequestExpiredError(XAIError):
+    """Deferred request has expired (exceeded timeout).
+
+    The deferred request exceeded the server-side timeout and is no longer
+    available. Consider using a longer timeout or retry the request with
+    fresh parameters.
+    """
+
+
+class XAIPollingTimeoutError(XAITimeoutError):
+    """Polling operation timed out.
+
+    The client-side polling operation exceeded its configured timeout.
+    The server may still be processing the request. Consider increasing
+    the timeout or polling interval.
+    """
+
+
 def translate_grpc_error(grpc_error: grpc.RpcError) -> XAIError:
     """Translate gRPC errors to SDK-specific exceptions.
 
     This utility function converts gRPC errors into the appropriate
-    XAIError subclass based on the gRPC status code.
+    XAIError subclass based on the gRPC status code. It also extracts
+    and preserves trailing metadata (request IDs, rate limit info, etc.)
+    for debugging and monitoring purposes.
 
     Args:
         grpc_error: The gRPC error to translate.
 
     Returns:
-        An appropriate XAIError subclass instance.
+        An appropriate XAIError subclass instance with preserved metadata.
 
     Example:
         try:
@@ -107,6 +157,17 @@ def translate_grpc_error(grpc_error: grpc.RpcError) -> XAIError:
     """
     code = grpc_error.code()
     details = grpc_error.details()
+
+    # Extract trailing metadata if available
+    metadata: dict[str, Any] = {}
+    if hasattr(grpc_error, "trailing_metadata") and callable(grpc_error.trailing_metadata):
+        try:
+            trailing_metadata = grpc_error.trailing_metadata()
+            if trailing_metadata:
+                metadata = {key: value for key, value in trailing_metadata}
+        except Exception:
+            # Metadata extraction is best-effort; don't fail if unavailable
+            pass
 
     mapping = {
         grpc.StatusCode.UNAUTHENTICATED: XAIAuthenticationError,
@@ -120,4 +181,8 @@ def translate_grpc_error(grpc_error: grpc.RpcError) -> XAIError:
     }
 
     exception_class = mapping.get(code, XAIServiceError)
-    return exception_class(details or str(grpc_error))
+    return exception_class(
+        details or str(grpc_error),
+        grpc_code=code,
+        grpc_metadata=metadata,
+    )

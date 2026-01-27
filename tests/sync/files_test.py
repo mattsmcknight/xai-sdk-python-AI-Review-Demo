@@ -389,12 +389,32 @@ def test_order_conversion():
     assert _order_to_pb(None) == files_pb2.Ordering.ASCENDING
 
 
+def test_order_conversion_invalid_value():
+    """Test order conversion raises ValueError for invalid values."""
+    with pytest.raises(ValueError, match="Invalid order value"):
+        _order_to_pb("invalid")  # type: ignore
+    with pytest.raises(ValueError, match="Invalid order value"):
+        _order_to_pb("ascending")  # type: ignore
+    with pytest.raises(ValueError, match="Invalid order value"):
+        _order_to_pb("")  # type: ignore
+
+
 def test_sort_by_conversion():
     """Test sort_by string to protobuf conversion."""
     assert _sort_by_to_pb("created_at") == files_pb2.FilesSortBy.FILES_SORT_BY_CREATED_AT
     assert _sort_by_to_pb("filename") == files_pb2.FilesSortBy.FILES_SORT_BY_FILENAME
     assert _sort_by_to_pb("size") == files_pb2.FilesSortBy.FILES_SORT_BY_SIZE
     assert _sort_by_to_pb(None) == files_pb2.FilesSortBy.FILES_SORT_BY_CREATED_AT
+
+
+def test_sort_by_conversion_invalid_value():
+    """Test sort_by conversion raises ValueError for invalid values."""
+    with pytest.raises(ValueError, match="Invalid sort_by value"):
+        _sort_by_to_pb("invalid")  # type: ignore
+    with pytest.raises(ValueError, match="Invalid sort_by value"):
+        _sort_by_to_pb("name")  # type: ignore
+    with pytest.raises(ValueError, match="Invalid sort_by value"):
+        _sort_by_to_pb("")  # type: ignore
 
 
 def test_chunk_file_data():
