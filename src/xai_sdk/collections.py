@@ -1,5 +1,35 @@
+"""Collections API types and client for the xAI SDK.
+
+Design Note - Dataclass vs TypedDict Choice:
+    This module uses TypedDict for configuration types (FieldDefinition,
+    ChunkConfiguration, etc.). The choice between dataclass and TypedDict
+    in this SDK follows these guidelines:
+
+    Use TypedDict when:
+    - Values are typically created as inline dict literals
+    - The type is passed directly to APIs expecting dict-like objects
+    - Maximum compatibility with existing dict-based code is needed
+    - The type represents "data transfer" rather than "configuration"
+
+    Use dataclass when:
+    - The type is constructed via a constructor with keyword arguments
+    - Default values are needed (dataclass provides clean syntax)
+    - The type has methods (conversion, validation, etc.)
+    - The type represents a "configuration object" the user instantiates
+
+    TypedDict is chosen here because:
+    1. Field definitions are naturally expressed as inline dicts:
+       {"key": "title", "required": True, "inject_into_chunk": False, ...}
+    2. The protobuf conversion functions expect dict-compatible inputs
+    3. Pydantic TypeAdapter validates TypedDicts at runtime, combining
+       static type checking with runtime validation
+
+    See also: search.py for dataclass examples (SearchParameters)
+"""
+from __future__ import annotations
+
 import datetime
-from typing import Literal, Optional, Union
+from typing import Literal, Optional
 
 import grpc
 from pydantic import TypeAdapter
@@ -14,6 +44,21 @@ from .proto import (
     types_pb2,
 )
 
+__all__ = [
+    "BaseClient",
+    "Order",
+    "CollectionSortBy",
+    "DocumentSortBy",
+    "HNSWMetric",
+    "DocumentRetrievalMode",
+    "FieldDefinition",
+    "ChunkConfiguration",
+    "CharsConfiguration",
+    "TokensConfiguration",
+    "DEFAULT_INDEXING_POLL_INTERVAL",
+    "DEFAULT_INDEXING_TIMEOUT",
+]
+
 Order = Literal["asc", "desc"]
 
 CollectionSortBy = Literal["name", "age"]
@@ -27,6 +72,32 @@ DEFAULT_INDEXING_TIMEOUT = datetime.timedelta(minutes=2)
 
 class FieldDefinition(TypedDict):
     """Definition of a field that can be attached to documents in a collection.
+
+    Design Note - Why TypedDict:
+        This uses TypedDict rather than dataclass because field definitions are
+        typically created inline as dict literals (e.g., {"key": "title", ...})
+        and passed directly to API methods. TypedDict provides type checking
+        for these dict literals while maintaining dict compatibility.
+
+    Design Note - Why total=True (all keys required by default):
+        TypedDict defaults to total=True, meaning all keys must be present unless
+        explicitly marked with NotRequired. This is intentional for FieldDefinition
+        because:
+
+        1. Explicit Configuration: Field definitions control critical behaviors like
+           uniqueness constraints and chunk injection. Forcing explicit values prevents
+           accidental reliance on server defaults that may change.
+
+        2. Fail-Fast Validation: Missing required fields are caught at type-check time
+           (via mypy/pyright) and at runtime (via Pydantic validation), rather than
+           producing subtle bugs when the API interprets missing values differently
+           than expected.
+
+        3. API Contract Clarity: The protobuf schema requires these fields. Making them
+           required in the TypedDict mirrors the actual API contract, reducing surprise.
+
+        Only 'description' uses NotRequired since it is genuinely optional metadata
+        that has no behavioral impact when omitted.
 
     Field definitions specify constraints and behaviors for document metadata:
 
@@ -49,6 +120,12 @@ class FieldDefinition(TypedDict):
 class ChunkConfiguration(TypedDict, total=False):
     """Configuration for chunking documents.
 
+    Design Note - Why TypedDict with total=False:
+        ChunkConfiguration uses total=False because all fields are optional,
+        allowing users to specify only the settings they want to customize.
+        This differs from FieldDefinition which uses total=True to enforce
+        explicit configuration of behavioral flags.
+
     Note: You must specify either `chars_configuration` or `tokens_configuration`, but not both.
     """
 
@@ -59,14 +136,24 @@ class ChunkConfiguration(TypedDict, total=False):
 
 
 class CharsConfiguration(TypedDict):
-    """Configuration for character-based chunking."""
+    """Configuration for character-based chunking.
+
+    Design Note - Why TypedDict:
+        Like other configuration types in this module, CharsConfiguration uses
+        TypedDict for inline dict literal construction and Pydantic validation.
+    """
 
     max_chunk_size_chars: int
     chunk_overlap_chars: int
 
 
 class TokensConfiguration(TypedDict):
-    """Configuration for token-based chunking."""
+    """Configuration for token-based chunking.
+
+    Design Note - Why TypedDict:
+        Like other configuration types in this module, TokensConfiguration uses
+        TypedDict for inline dict literal construction and Pydantic validation.
+    """
 
     max_chunk_size_tokens: int
     chunk_overlap_tokens: int
@@ -85,12 +172,12 @@ class BaseClient:
 
     _documents_stub: documents_pb2_grpc.DocumentsStub
     _files_stub: files_pb2_grpc.FilesStub
-    _management_api_channel: Optional[Union[grpc.Channel, grpc.aio.Channel]]
+    _management_api_channel: Optional[grpc.Channel | grpc.aio.Channel]
 
     def __init__(
         self,
-        api_channel: Union[grpc.Channel, grpc.aio.Channel],
-        management_api_channel: Optional[Union[grpc.Channel, grpc.aio.Channel]],
+        api_channel: grpc.Channel | grpc.aio.Channel,
+        management_api_channel: Optional[grpc.Channel | grpc.aio.Channel],
     ):
         """Creates a new client based on a gRPC channel."""
         self._documents_stub = documents_pb2_grpc.DocumentsStub(api_channel)
@@ -100,7 +187,12 @@ class BaseClient:
     @property
     def _collections_stub(self) -> collections_pb2_grpc.CollectionsStub:
         if self._management_api_channel is None:
-            raise ValueError("Please provide a management API key.")
+            raise ValueError(
+                "Management API key required for this operation. "
+                "Collection management operations (create, update, delete, list) require a management API key. "
+                "Either pass 'management_api_key' to the Client constructor or set the XAI_MANAGEMENT_KEY "
+                "environment variable. You can obtain a management API key from the xAI console at https://console.x.ai"
+            )
         if not hasattr(self, "_cached_collections_stub"):
             self._cached_collections_stub = collections_pb2_grpc.CollectionsStub(self._management_api_channel)
         return self._cached_collections_stub

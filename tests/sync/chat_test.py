@@ -1,3 +1,5 @@
+"""Tests for sync chat completions API (streaming, tools, structured output)."""
+
 import json
 from datetime import datetime, timezone
 from typing import Sequence, Union
@@ -33,6 +35,16 @@ from xai_sdk.tools import code_execution, collections_search, mcp, web_search, x
 from .. import server
 
 
+# Test Isolation Considerations:
+# This fixture uses session scope, meaning a single test server instance is shared
+# across all tests. The mock server maintains internal state (e.g., _deferred_requests,
+# _stored_completions in ChatServicer) that persists between tests. Current tests are
+# designed to be independent by using unique request/response IDs, but tests that
+# modify server state should be aware of this shared context. If tests begin to exhibit
+# order-dependent failures, consider either:
+# 1. Using function-scoped fixtures for tests that modify server state
+# 2. Adding server state reset capabilities between tests
+# 3. Ensuring tests use unique identifiers to avoid collisions
 @pytest.fixture(scope="session")
 def client():
     with server.run_test_server() as port:

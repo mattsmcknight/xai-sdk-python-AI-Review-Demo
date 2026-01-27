@@ -1,9 +1,8 @@
 from google.protobuf import empty_pb2
-from opentelemetry.trace import SpanKind
 
 from ..auth import BaseClient
 from ..proto import auth_pb2
-from ..telemetry import get_tracer
+from ..telemetry import SpanKind, get_tracer
 
 tracer = get_tracer(__name__)
 

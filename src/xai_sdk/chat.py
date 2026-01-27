@@ -1,8 +1,25 @@
+"""Chat module for interacting with the xAI Chat API.
+
+This module provides the core chat functionality including:
+- BaseChatClient: Base class for sync/async chat clients
+- BaseChat: Request builder with telemetry support
+- Response/Chunk: Response wrapper classes
+- Message helpers: user(), assistant(), system(), developer(), tool_result()
+- Tool helpers: tool(), required_tool()
+- Content helpers: text(), image(), file()
+
+Note on tool helpers:
+- chat.py contains message and content construction helpers (user, assistant, tool, etc.)
+- tools.py contains server-side tool configuration (web_search, x_search, code_execution, etc.)
+"""
+from __future__ import annotations
+
 import abc
 import datetime
 import json
+import warnings
 from collections import Counter, defaultdict
-from typing import Any, Generic, Optional, Sequence, TypeVar, Union
+from typing import Any, Generic, Optional, Sequence, TypeVar
 
 import grpc
 from pydantic import BaseModel
@@ -23,21 +40,55 @@ from .types import (
     ToolMode,
 )
 
+__all__ = [
+    "BaseChatClient",
+    "BaseChat",
+    "Chunk",
+    "CompletionOutputChunk",
+    "Response",
+    "user",
+    "assistant",
+    "system",
+    "developer",
+    "tool_result",
+    "tool",
+    "required_tool",
+    "text",
+    "image",
+    "file",
+]
+
+# TypeVar for generic chat implementations.
+# Used by BaseChatClient[T] to parameterize the return type of create() and _make_chat().
+# Sync client binds T to Chat, async client binds T to AsyncChat, enabling type-safe
+# method chaining (e.g., client.chat.create(...).sample() returns the correct Response type).
 T = TypeVar("T")
 
 
-class BaseClient(abc.ABC, Generic[T]):
-    """Base Client for interacting with the `Chat` API."""
+class BaseChatClient(abc.ABC, Generic[T]):
+    """Base Client for interacting with the `Chat` API.
+
+    API Design Note on Proto Types:
+        This API intentionally exposes protobuf types (e.g., chat_pb2.Message,
+        chat_pb2.Tool) in method signatures. This design choice provides:
+        - Full access to all protobuf fields without SDK wrapper overhead
+        - Compatibility with raw protobuf workflows
+        - Consistent typing with the underlying gRPC API
+
+        Helper functions (user(), assistant(), tool(), etc.) provide convenient
+        ways to create proto objects without importing protobuf modules directly.
+        For type-safe alternatives, use Literal types like ToolMode, ReasoningEffort.
+    """
 
     _stub: chat_pb2_grpc.ChatStub
 
-    def __init__(self, channel: Union[grpc.Channel, grpc.aio.Channel]):
+    def __init__(self, channel: grpc.Channel | grpc.aio.Channel):
         """Creates a new client based on a gRPC channel."""
         self._stub = chat_pb2_grpc.ChatStub(channel)
 
     def create(
         self,
-        model: Union[ChatModel, str],
+        model: ChatModel | str,
         *,
         conversation_id: Optional[str] = None,
         messages: Optional[Sequence[chat_pb2.Message]] = None,
@@ -50,18 +101,18 @@ class BaseClient(abc.ABC, Generic[T]):
         logprobs: Optional[bool] = None,
         top_logprobs: Optional[int] = None,
         tools: Optional[Sequence[chat_pb2.Tool]] = None,
-        tool_choice: Optional[Union[ToolMode, chat_pb2.ToolChoice]] = None,
+        tool_choice: Optional[ToolMode | chat_pb2.ToolChoice] = None,
         parallel_tool_calls: Optional[bool] = None,
-        response_format: Optional[Union[ResponseFormat, chat_pb2.ResponseFormat, type[BaseModel]]] = None,
+        response_format: Optional[ResponseFormat | chat_pb2.ResponseFormat | type[BaseModel]] = None,
         frequency_penalty: Optional[float] = None,
         presence_penalty: Optional[float] = None,
-        reasoning_effort: Optional[Union[ReasoningEffort, "chat_pb2.ReasoningEffort"]] = None,
-        search_parameters: Optional[Union[SearchParameters, chat_pb2.SearchParameters]] = None,
+        reasoning_effort: Optional[ReasoningEffort | chat_pb2.ReasoningEffort] = None,
+        search_parameters: Optional[SearchParameters | chat_pb2.SearchParameters] = None,
         store_messages: Optional[bool] = None,
         previous_response_id: Optional[str] = None,
         use_encrypted_content: Optional[bool] = None,
         max_turns: Optional[int] = None,
-        include: Optional[Sequence[Union[IncludeOption, "chat_pb2.IncludeOption"]]] = None,
+        include: Optional[Sequence[IncludeOption | chat_pb2.IncludeOption]] = None,
         batch_request_id: Optional[str] = None,
     ) -> T:
         """Creates a new chat conversation.
@@ -104,8 +155,11 @@ class BaseClient(abc.ABC, Generic[T]):
                 more random, while lower values like 0.2 will make it more focused and deterministic.
             top_p: An alternative to sampling with temperature, called nucleus sampling, where the model considers the
                 results of the tokens with `top_p` probability mass.
-            logprobs: Whether to return log probabilities of the output tokens or not. If true, returns the log
-                probabilities of each output token returned in the content of message.
+            logprobs: Whether to return log probabilities of the output tokens.
+                When set to True, the response includes the log probabilities of each output token,
+                accessible via `response.logprobs`. This is useful for analyzing model confidence,
+                implementing custom sampling strategies, or debugging model behavior.
+                Defaults to False (log probabilities are not included in the response).
             top_logprobs: An integer between 0 and 8 specifying the number of most likely tokens to return at each token
                 position, each with an associated log probability. logprobs must be set to true if this parameter is
                 used.
@@ -122,8 +176,13 @@ class BaseClient(abc.ABC, Generic[T]):
                 tool_choice=required_tool("get_weather")
                 ```
                 This ensures the model must call the specified tool from the list provided in `tools`.
-            parallel_tool_calls: If set to false, the model can perform maximum one tool call per response.
-                Defaults to true.
+            parallel_tool_calls: Whether the model can invoke multiple tools in a single response.
+                When set to True (the default), the model may generate multiple tool calls simultaneously
+                in one response, which can improve efficiency for independent operations. When set to
+                False, the model is restricted to at most one tool call per response, which can be useful
+                when tool calls must be executed sequentially or when you need finer control over the
+                tool execution flow. Note: When using parallel tool calls, ensure your `tool_result`
+                responses include the `tool_call_id` to correctly associate results with their calls.
             response_format: An object specifying the format that the model must output.
                 `json_object` means the model must output a JSON object (although the shape is arbitrary).
                 `text` means the model must output a text string.
@@ -172,6 +231,20 @@ class BaseClient(abc.ABC, Generic[T]):
         Returns:
             A new chat request bound to a client.
         """
+        # Warn if both previous_response_id and messages are provided, as they represent
+        # overlapping conversation history. When previous_response_id is set, the server
+        # automatically prepends the stored conversation history, so providing messages
+        # may lead to unexpected conversation structure.
+        if previous_response_id is not None and messages is not None and len(messages) > 0:
+            warnings.warn(
+                "Both 'previous_response_id' and 'messages' are provided. When 'previous_response_id' is set, "
+                "the server automatically prepends the stored conversation history. The provided 'messages' "
+                "will be appended after the stored history, which may lead to unexpected conversation structure. "
+                "Consider using only one of these parameters.",
+                UserWarning,
+                stacklevel=2,
+            )
+
         tool_choice_pb: Optional[chat_pb2.ToolChoice] = None
         if isinstance(tool_choice, str):
             tool_choice_pb = chat_pb2.ToolChoice(mode=_tool_mode_to_proto(tool_choice))
@@ -267,7 +340,7 @@ class BaseChat(ProtoDecorator[chat_pb2.GetCompletionsRequest]):
         self._conversation_id = conversation_id
         self._batch_request_id = batch_request_id
 
-    def append(self, message: Union[chat_pb2.Message, "Response"]) -> Self:
+    def append(self, message: chat_pb2.Message | Response) -> Self:
         """Adds a new message to the conversation history, enabling multi-turn interactions.
 
         This method appends a message to the chat's message sequence, which can be a user input,
@@ -353,7 +426,11 @@ class BaseChat(ProtoDecorator[chat_pb2.GetCompletionsRequest]):
                     )
                 )
         else:
-            raise ValueError("Unrecognized message type.")
+            raise ValueError(
+                f"Unrecognized message type: {type(message).__name__}. "
+                "Expected Message, Response, chat_pb2.Message, or a Pydantic BaseModel. "
+                "Use the helper functions user(), assistant(), or system() to create messages."
+            )
         return self
 
     def _make_request(self, n: int) -> chat_pb2.GetCompletionsRequest:
@@ -559,7 +636,7 @@ class BaseChat(ProtoDecorator[chat_pb2.GetCompletionsRequest]):
         return any(tool.WhichOneof("tool") != "function" for tool in self._proto.tools)
 
     def _auto_detect_multi_output_mode(
-        self, index: Optional[int], outputs: Sequence[Union[chat_pb2.CompletionOutput, chat_pb2.CompletionOutputChunk]]
+        self, index: Optional[int], outputs: Sequence[chat_pb2.CompletionOutput | chat_pb2.CompletionOutputChunk]
     ) -> Optional[int]:
         """Auto-detects if the server is using multi-output mode and updates the index accordingly.
 
@@ -856,6 +933,8 @@ def _format_type_to_proto(format_type: ResponseFormat) -> chat_pb2.FormatType:
 class Chunk(ProtoDecorator[chat_pb2.GetChatCompletionChunk]):
     """Adds convenience functions to the chunk proto."""
 
+    __slots__ = ("_index",)
+
     _index: int | None
 
     def __init__(self, proto: chat_pb2.GetChatCompletionChunk, index: int | None):
@@ -963,6 +1042,8 @@ class Chunk(ProtoDecorator[chat_pb2.GetChatCompletionChunk]):
 class CompletionOutputChunk(ProtoDecorator[chat_pb2.CompletionOutputChunk]):
     """Adds convenience functions to the completion output chunk proto."""
 
+    __slots__ = ()
+
     @property
     def content(self) -> str:
         """Returns the main content/answer of this completion output chunk."""
@@ -990,6 +1071,8 @@ class CompletionOutputChunk(ProtoDecorator[chat_pb2.CompletionOutputChunk]):
 
 
 class _ResponseProtoDecorator(ProtoDecorator[chat_pb2.GetChatCompletionResponse]):
+    __slots__ = ("_content_buffers", "_reasoning_content_buffers", "_encrypted_content_buffers", "_proto_in_sync")
+
     def __init__(self, proto: chat_pb2.GetChatCompletionResponse) -> None:
         """Initialize with proto and content buffers for efficient accumulation."""
         super().__init__(proto)
@@ -1028,7 +1111,7 @@ class _ResponseProtoDecorator(ProtoDecorator[chat_pb2.GetChatCompletionResponse]
         self._sync_buffers_to_proto()
         return self._proto
 
-    def process_chunk(self, chunk: chat_pb2.GetChatCompletionChunk):
+    def _process_chunk(self, chunk: chat_pb2.GetChatCompletionChunk):
         # Consolidate the response.
         self._proto.usage.CopyFrom(chunk.usage)
         self._proto.created.CopyFrom(chunk.created)
@@ -1069,10 +1152,20 @@ class _ResponseProtoDecorator(ProtoDecorator[chat_pb2.GetChatCompletionResponse]
 
 
 class Response(_ResponseProtoDecorator):
-    """Response of a chat request."""
+    """Response of a chat request.
+
+    Attributes:
+        _index: Internal index for selecting which output to expose. Set to 0 for
+            single-response mode, None for multi-output mode (agentic/server-side tools).
+            This is an implementation detail managed by the SDK's stream methods and
+            should not be accessed directly by consumers.
+    """
+
+    __slots__ = ("_index",)
 
     # A single request can produce multiple responses. This index is used to retrieve the content of
-    # a single answer from the response proto.
+    # a single answer from the response proto. Implementation detail: modified by stream() methods
+    # when auto-detecting multi-output mode from server responses.
     _index: int | None
 
     def __init__(self, response: chat_pb2.GetChatCompletionResponse, index: int | None) -> None:
@@ -1088,6 +1181,20 @@ class Response(_ResponseProtoDecorator):
         self._index = index
 
     def _get_output(self, *, sync: bool = False) -> chat_pb2.CompletionOutput:
+        """Returns the completion output for the current index.
+
+        Retrieves the last assistant message output matching the current index
+        (or the last assistant message if no index is set).
+
+        Args:
+            sync: If True, synchronizes content buffers to the proto before
+                retrieving the output. Required when accessing content fields.
+
+        Returns:
+            The matching CompletionOutput proto. Returns an empty CompletionOutput
+            proto (not None) when no output exists at the specified index. Callers
+            can check for this by testing if the returned output has default values.
+        """
         # Sync buffers to proto only when content is needed
         if sync:
             self._sync_buffers_to_proto()

@@ -1,4 +1,6 @@
-from typing import Optional, Sequence, Union
+from __future__ import annotations
+
+from typing import Optional, Sequence
 
 import grpc
 
@@ -8,13 +10,56 @@ from .proto import batch_pb2, batch_pb2_grpc
 
 
 class BaseClient:
-    """Base Client for interacting with the `Batch` API."""
+    """Base client for interacting with the Batch API.
+
+    The Batch API enables asynchronous processing of multiple chat completion requests
+    in a single batch operation. This is useful for high-throughput workloads where
+    immediate responses are not required, such as bulk data processing, offline
+    analysis, or scheduled tasks.
+
+    Batch processing workflow:
+        1. Create a batch using `create()` with a descriptive name
+        2. Add chat requests to the batch using `add()`
+        3. Poll for completion using `get()` to check batch state
+        4. Retrieve results using `list_batch_results()` once processing completes
+
+    This base class is extended by synchronous (`sync.batch.Client`) and asynchronous
+    (`aio.batch.Client`) implementations that provide the full set of batch operations.
+
+    Attributes:
+        _stub: The gRPC stub for communicating with the Batch management service.
+
+    Example:
+        ```python
+        from xai_sdk import Client
+
+        client = Client()
+
+        # Create a batch and add requests
+        batch = client.batch.create(batch_name="analysis_batch")
+        client.batch.add(batch_id=batch.batch_id, batch_requests=chat_requests)
+
+        # Poll for completion
+        while client.batch.get(batch.batch_id).state.num_pending > 0:
+            time.sleep(5)
+
+        # Retrieve results
+        results = client.batch.list_batch_results(batch_id=batch.batch_id)
+        for result in results.succeeded:
+            print(result.response.content)
+        ```
+    """
 
     # Stub to send grpc requests
     _stub: batch_pb2_grpc.BatchMgmtStub
 
-    def __init__(self, channel: Union[grpc.Channel, grpc.aio.Channel]):
-        """Creates a new client based on a gRPC channel."""
+    def __init__(self, channel: grpc.Channel | grpc.aio.Channel):
+        """Create a new client based on a gRPC channel.
+
+        Args:
+            channel: A gRPC channel (synchronous or asynchronous) connected to
+                the xAI API server.
+        """
         self._stub = batch_pb2_grpc.BatchMgmtStub(channel)
 
 

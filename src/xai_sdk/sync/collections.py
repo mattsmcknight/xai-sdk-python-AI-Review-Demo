@@ -1,9 +1,10 @@
+from __future__ import annotations
+
 import datetime
 import time
-from typing import Optional, Sequence, Union
+from typing import Optional, Sequence
 
-from opentelemetry.trace import SpanKind
-
+from ..__about__ import __version__
 from ..collections import (
     DEFAULT_INDEXING_POLL_INTERVAL,
     DEFAULT_INDEXING_TIMEOUT,
@@ -25,7 +26,7 @@ from ..collections import (
 from ..files import _chunk_file_data
 from ..poll_timer import PollTimer
 from ..proto import collections_pb2, documents_pb2, shared_pb2, types_pb2
-from ..telemetry import get_tracer
+from ..telemetry import SpanKind, get_tracer
 
 tracer = get_tracer(__name__)
 
@@ -36,10 +37,11 @@ class Client(BaseClient):
     def create(
         self,
         name: str,
+        *,
         model_name: Optional[str] = None,
-        chunk_configuration: Optional[Union[ChunkConfiguration, types_pb2.ChunkConfiguration]] = None,
-        metric_space: Optional[Union[HNSWMetric, "types_pb2.HNSWMetric"]] = None,
-        field_definitions: Optional[Union[Sequence[FieldDefinition], Sequence[collections_pb2.FieldDefinition]]] = None,
+        chunk_configuration: Optional[ChunkConfiguration | types_pb2.ChunkConfiguration] = None,
+        metric_space: Optional[HNSWMetric | types_pb2.HNSWMetric] = None,
+        field_definitions: Optional[Sequence[FieldDefinition] | Sequence[collections_pb2.FieldDefinition]] = None,
     ) -> collections_pb2.CollectionMetadata:
         """Creates a new collection for storing document embeddings.
 
@@ -105,10 +107,11 @@ class Client(BaseClient):
 
     def list(
         self,
+        *,
         limit: Optional[int] = None,
-        order: Optional[Union[Order, "shared_pb2.Ordering"]] = None,
-        sort_by: Optional[Union[CollectionSortBy, "collections_pb2.CollectionsSortBy"]] = None,
-        filter: Optional[str] = None,  # noqa: A002
+        order: Optional[Order | shared_pb2.Ordering] = None,
+        sort_by: Optional[CollectionSortBy | collections_pb2.CollectionsSortBy] = None,
+        filter_expr: Optional[str] = None,
         pagination_token: Optional[str] = None,
     ) -> collections_pb2.ListCollectionsResponse:
         """Lists all collections.
@@ -120,7 +123,7 @@ class Client(BaseClient):
                 If not provided, defaults to "desc".
             sort_by: The field to sort collections by. Options: "name" or "age".
                 If not provided, defaults to "name".
-            filter: Filter expression to narrow down results. Supports filtering on: collection_name,
+            filter_expr: Filter expression to narrow down results. Supports filtering on: collection_name,
                 created_at, documents_count. Examples:
                 - 'collection_name:"SEC" AND documents_count:>10'
                 - 'created_at:>2025-01-01T00:00:00Z'
@@ -145,7 +148,7 @@ class Client(BaseClient):
 
         return self._collections_stub.ListCollections(
             collections_pb2.ListCollectionsRequest(
-                limit=limit, order=order_pb, sort_by=sort_by_pb, pagination_token=pagination_token, filter=filter
+                limit=limit, order=order_pb, sort_by=sort_by_pb, pagination_token=pagination_token, filter=filter_expr
             )
         )
 
@@ -166,7 +169,7 @@ class Client(BaseClient):
         self,
         collection_id: str,
         name: Optional[str] = None,
-        chunk_configuration: Optional[Union[ChunkConfiguration, types_pb2.ChunkConfiguration]] = None,
+        chunk_configuration: Optional[ChunkConfiguration | types_pb2.ChunkConfiguration] = None,
     ) -> collections_pb2.CollectionMetadata:
         """Updates a collection's configuration.
 
@@ -231,12 +234,10 @@ class Client(BaseClient):
         *,
         instructions: Optional[str] = None,
         retrieval_mode: Optional[
-            Union[
-                DocumentRetrievalMode,
-                documents_pb2.HybridRetrieval,
-                documents_pb2.SemanticRetrieval,
-                documents_pb2.KeywordRetrieval,
-            ]
+            DocumentRetrievalMode
+            | documents_pb2.HybridRetrieval
+            | documents_pb2.SemanticRetrieval
+            | documents_pb2.KeywordRetrieval
         ] = None,
     ) -> documents_pb2.SearchResponse:
         """Performs a search across all documents in the provided set of collections.
@@ -346,7 +347,7 @@ class Client(BaseClient):
 
         # Either wait for indexing to complete or return the current metadata.
         if wait_for_indexing:
-            return self._wait_for_indexing_to_complete(
+            return self._wait_for_indexing(
                 collection_id,
                 uploaded_file.id,
                 poll_interval or DEFAULT_INDEXING_POLL_INTERVAL,
@@ -354,11 +355,11 @@ class Client(BaseClient):
             )
 
         return self.get_document(
-            uploaded_file.id,
             collection_id,
+            uploaded_file.id,
         )
 
-    def _wait_for_indexing_to_complete(
+    def _wait_for_indexing(
         self,
         collection_id: str,
         file_id: str,
@@ -384,8 +385,8 @@ class Client(BaseClient):
         timer = PollTimer(timeout, poll_interval)
         while True:
             document_metadata = self.get_document(
-                file_id,
                 collection_id,
+                file_id,
             )
             match document_metadata.status:
                 case collections_pb2.DocumentStatus.DOCUMENT_STATUS_PROCESSED:
@@ -393,14 +394,24 @@ class Client(BaseClient):
                 case collections_pb2.DocumentStatus.DOCUMENT_STATUS_PROCESSING:
                     time.sleep(timer.sleep_interval_or_raise())
                 case collections_pb2.DocumentStatus.DOCUMENT_STATUS_FAILED:
-                    raise ValueError(f"Document indexing failed: {document_metadata.error_message}")
+                    raise ValueError(
+                        f"Document indexing failed: {document_metadata.error_message}. "
+                        "Common causes include: unsupported file format, file too large, "
+                        "malformed content, or missing required fields. "
+                        "Check the error_message for specific details."
+                    )
                 case unknown_status:
-                    raise ValueError(f"Unknown document status: {unknown_status}")
+                    raise ValueError(
+                        f"Unknown document status: {unknown_status}. "
+                        f"This may indicate a protocol mismatch. SDK version: {__version__}. "
+                        "Please report this issue at https://github.com/xai-org/xai-sdk-python/issues"
+                    )
 
     def add_existing_document(
         self,
         collection_id: str,
         file_id: str,
+        *,
         fields: Optional[dict[str, str]] = None,
     ) -> None:
         """Adds an existing document to a collection.
@@ -418,7 +429,7 @@ class Client(BaseClient):
                 "provider.name": "xai",
             },
         ) as _span:
-            return self._collections_stub.AddDocumentToCollection(
+            self._collections_stub.AddDocumentToCollection(
                 collections_pb2.AddDocumentToCollectionRequest(
                     collection_id=collection_id,
                     file_id=file_id,
@@ -430,8 +441,8 @@ class Client(BaseClient):
         self,
         collection_id: str,
         limit: Optional[int] = None,
-        order: Optional[Union[Order, "shared_pb2.Ordering"]] = None,
-        sort_by: Optional[Union[DocumentSortBy, "collections_pb2.DocumentsSortBy"]] = None,
+        order: Optional[Order | shared_pb2.Ordering] = None,
+        sort_by: Optional[DocumentSortBy | collections_pb2.DocumentsSortBy] = None,
         pagination_token: Optional[str] = None,
     ) -> collections_pb2.ListDocumentsResponse:
         """Lists all documents in a collection.
@@ -468,12 +479,12 @@ class Client(BaseClient):
             )
         )
 
-    def get_document(self, file_id: str, collection_id: str) -> collections_pb2.DocumentMetadata:
+    def get_document(self, collection_id: str, file_id: str) -> collections_pb2.DocumentMetadata:
         """Gets the metadata for a document.
 
         Args:
-            file_id: The ID of the file (document) to get.
             collection_id: The ID of the collection containing the document.
+            file_id: The ID of the file (document) to get.
 
         Returns:
             The metadata for the document.

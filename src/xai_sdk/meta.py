@@ -43,6 +43,8 @@ class ProtoDecorator(Generic[T]):
         specific fields of the wrapped proto, as shown in the example.
     """
 
+    __slots__ = ("_proto",)
+
     _proto: T
 
     def __init__(self, proto: T) -> None:
@@ -55,8 +57,29 @@ class ProtoDecorator(Generic[T]):
 
     @property
     def proto(self) -> T:
-        """Returns the underlying protocol buffer."""
+        """Returns the underlying protocol buffer.
+
+        Note: Accessing this property exposes the raw protobuf type, which ties
+        your code to the SDK's internal protocol buffer definitions. Users who
+        access `.proto` accept this coupling. The proto types may change between
+        SDK versions, so prefer using the wrapper's typed properties when possible.
+        """
         return self._proto
 
-    def __repr__(self):
-        return pprint.pformat(self._proto)
+    def __repr__(self) -> str:
+        """Return a string representation, truncating large outputs for readability.
+
+        For debugging, limits output to 1000 characters by default. Large protocol
+        buffers (like image responses with base64 data) will be truncated with an
+        indicator showing the full length.
+
+        Returns:
+            A formatted string representation of the wrapped proto, truncated if large.
+        """
+        max_length = 1000
+        formatted = pprint.pformat(self._proto)
+        if len(formatted) <= max_length:
+            return formatted
+        # Truncate and add indicator showing how much was cut
+        truncated = formatted[:max_length]
+        return f"{truncated}...\n[truncated: {len(formatted):,} chars total]"

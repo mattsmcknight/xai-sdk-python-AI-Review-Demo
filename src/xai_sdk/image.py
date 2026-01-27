@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 import base64
-from typing import Any, Literal, Sequence, Union
+from typing import Any, Literal, Sequence
 
 import grpc
 
@@ -15,13 +17,84 @@ class BaseClient:
 
     _stub: image_pb2_grpc.ImageStub
 
-    def __init__(self, channel: Union[grpc.Channel, grpc.aio.Channel]):
+    def __init__(self, channel: grpc.Channel | grpc.aio.Channel):
         """Creates a new client based on a gRPC channel."""
         self._stub = image_pb2_grpc.ImageStub(channel)
 
 
 class BaseImageResponse(ProtoDecorator[image_pb2.ImageResponse]):
-    """Adds auxiliary functions for handling the image response proto."""
+    """Wrapper for image generation API responses with convenient access methods.
+
+    This class wraps the raw protocol buffer response from the image generation API
+    and provides Pythonic properties for accessing image data. It handles both URL
+    and base64 response formats, with clear error messages when accessing data in
+    the wrong format.
+
+    The class is typically not instantiated directly. Instead, use the `Client.image.sample()`
+    or `Client.image.sample_batch()` methods which return properly initialized response objects.
+
+    Attributes:
+        proto: The underlying protocol buffer response (inherited from ProtoDecorator).
+        prompt: The actual prompt used after system rewriting.
+
+    Example:
+        Generate an image and access it as a URL:
+
+        ```python
+        from xai_sdk import Client
+
+        client = Client(api_key="your-api-key")
+
+        # Generate image with URL format (default)
+        response = client.image.sample(
+            prompt="A sunset over mountains",
+            model="grok-2-image"
+        )
+
+        # Access the rewritten prompt
+        print(f"Used prompt: {response.prompt}")
+
+        # Access the image URL
+        image_url = response.url
+        print(f"Image available at: {image_url}")
+        ```
+
+        Generate an image and access it as base64:
+
+        ```python
+        # Generate image with base64 format
+        response = client.image.sample(
+            prompt="A sunset over mountains",
+            model="grok-2-image",
+            image_format="base64"
+        )
+
+        # Access the base64-encoded image data
+        base64_data = response.base64
+        print(f"Base64 length: {len(base64_data)}")
+        ```
+
+        Handle format mismatches:
+
+        ```python
+        # If you request URL format but try to access base64, you get a clear error
+        response = client.image.sample(prompt="test", model="grok-2-image", image_format="url")
+        try:
+            _ = response.base64  # Raises ValueError
+        except ValueError as e:
+            print(f"Error: {e}")
+            # Use response.url instead, or regenerate with image_format="base64"
+        ```
+
+    Raises:
+        ValueError: When accessing `.url` on a response generated with `image_format="base64"`,
+            or when accessing `.base64` on a response generated with `image_format="url"`.
+            The error message indicates which property to use instead.
+
+    See Also:
+        - `xai_sdk.sync.image.ImageResponse`: Synchronous client response with `.image` property.
+        - `xai_sdk.aio.image.ImageResponse`: Async client response with async `.image` property.
+    """
 
     _image: image_pb2.GeneratedImage
 
@@ -30,7 +103,13 @@ class BaseImageResponse(ProtoDecorator[image_pb2.ImageResponse]):
 
         Args:
             proto: The proto to wrap.
-            index: The index of the image within that proto to expose.
+            index: The index of the image within that proto to expose (0-indexed).
+                For single image responses, this is typically 0. For batch responses,
+                each image in the batch gets its own response object with the
+                corresponding index.
+
+        Raises:
+            IndexError: If the index is out of range for the images in the proto.
         """
         super().__init__(proto)
         self._image = proto.images[index]
@@ -40,28 +119,76 @@ class BaseImageResponse(ProtoDecorator[image_pb2.ImageResponse]):
         """The actual prompt used to generate the image.
 
         This is different from the prompt used in the request because prompts get rewritten by the
-        system.
+        system to improve image quality and consistency.
+
+        Returns:
+            The rewritten/upsampled prompt string that was actually sent to the model.
         """
         return self._image.up_sampled_prompt
 
     @property
     def url(self) -> str:
-        """Returns the URL under which the image is stored or raises an error."""
+        """Returns the URL where the generated image is hosted.
+
+        Use this property when the image was generated with `image_format="url"` (the default).
+        The URL points to a hosted version of the generated image that can be downloaded
+        or embedded directly.
+
+        Returns:
+            The URL string where the image can be accessed.
+
+        Raises:
+            ValueError: If the image was generated with `image_format="base64"`.
+                The error message indicates to use the `.base64` property instead.
+        """
         url = self._image.url
         if not url:
-            raise ValueError("Image was not returned via URL and cannot be fetched.")
+            raise ValueError(
+                "Image was not returned via URL. "
+                "This image was generated with format='base64'. "
+                "Use the .base64 property instead, or regenerate with format='url'."
+            )
         return url
 
     @property
     def base64(self) -> str:
-        """Returns the image as base64-encoded string or raises an error."""
+        """Returns the image as a base64-encoded string.
+
+        Use this property when the image was generated with `image_format="base64"`.
+        The string includes a data URI prefix (e.g., "data:image/jpeg;base64,...")
+        followed by the base64-encoded image data.
+
+        Returns:
+            The base64-encoded image string with data URI prefix.
+
+        Raises:
+            ValueError: If the image was generated with `image_format="url"`.
+                The error message indicates to use the `.url` property instead.
+        """
         value = self._image.base64
         if not value:
-            raise ValueError("Image was not returned via base64.")
+            raise ValueError(
+                "Image was not returned via base64. "
+                "This image was generated with format='url'. "
+                "Use the .url property instead, or regenerate with format='base64'."
+            )
         return value
 
     def _decode_base64(self) -> bytes:
-        """Returns the raw image buffer from a base64-encoded response."""
+        """Decodes the base64 image data into raw bytes.
+
+        This is an internal method used by subclasses to convert the base64-encoded
+        image string into raw image bytes (typically JPEG format).
+
+        Returns:
+            The raw image data as bytes.
+
+        Raises:
+            ValueError: If the image was not generated with `image_format="base64"`.
+                This is raised by the underlying `.base64` property access.
+            ValueError: If the base64 string does not contain the expected
+                "base64," delimiter for parsing the data URI.
+        """
         encoded = self.base64
         # Remove the prefix.
         _, encoded_buffer = encoded.split("base64,", 1)

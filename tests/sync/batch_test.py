@@ -1,3 +1,5 @@
+"""Tests for sync batch processing API (create, add requests, results)."""
+
 import grpc
 import pytest
 

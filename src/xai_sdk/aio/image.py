@@ -1,7 +1,6 @@
 from typing import Optional, Sequence
 
 import aiohttp
-from opentelemetry.trace import SpanKind
 
 from ..__about__ import __version__
 from ..image import (
@@ -13,7 +12,7 @@ from ..image import (
     convert_image_format_to_pb,
 )
 from ..proto import image_pb2
-from ..telemetry import get_tracer
+from ..telemetry import SpanKind, get_tracer
 
 tracer = get_tracer(__name__)
 
@@ -27,7 +26,7 @@ class Client(BaseClient):
         model: str,
         *,
         user: Optional[str] = None,
-        image_format: Optional[ImageFormat] = None,
+        image_format: ImageFormat = "url",
     ) -> "ImageResponse":
         """Samples a single image asynchronously based  on the provided prompt.
 
@@ -38,12 +37,19 @@ class Client(BaseClient):
             image_format: The format of the image to return. One of:
             - `"url"`: The image is returned as a URL.
             - `"base64"`: The image is returned as a base64-encoded string.
-            defaults to `"url"` if not specified.
+            Defaults to `"url"`.
 
         Returns:
             An `ImageResponse` object allowing access to the generated image.
+
+        Raises:
+            grpc.aio.AioRpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - RESOURCE_EXHAUSTED: Rate limit exceeded.
+                - INVALID_ARGUMENT: Invalid request parameters (e.g., invalid model name).
+                - UNAVAILABLE: Service temporarily unavailable.
         """
-        image_format = image_format or "url"
         request = image_pb2.GenerateImageRequest(
             prompt=prompt,
             model=model,
@@ -69,7 +75,7 @@ class Client(BaseClient):
         n: int,
         *,
         user: Optional[str] = None,
-        image_format: Optional[ImageFormat] = None,
+        image_format: ImageFormat = "url",
     ) -> Sequence["ImageResponse"]:
         """Samples a batch of images asynchronously based on the provided prompt.
 
@@ -81,12 +87,19 @@ class Client(BaseClient):
             image_format: The format of the image to return. One of:
             - `"url"`: The image is returned as a URL.
             - `"base64"`: The image is returned as a base64-encoded string.
-            defaults to `"url"` if not specified.
+            Defaults to `"url"`.
 
         Returns:
             A sequence of `ImageResponse` objects, one for each image generated.
+
+        Raises:
+            grpc.aio.AioRpcError: If the gRPC call fails. Common status codes include:
+                - UNAUTHENTICATED: Invalid or missing API key.
+                - PERMISSION_DENIED: Insufficient permissions.
+                - RESOURCE_EXHAUSTED: Rate limit exceeded.
+                - INVALID_ARGUMENT: Invalid request parameters (e.g., invalid model name).
+                - UNAVAILABLE: Service temporarily unavailable.
         """
-        image_format = image_format or "url"
         request = image_pb2.GenerateImageRequest(
             prompt=prompt,
             model=model,
@@ -111,7 +124,12 @@ class ImageResponse(BaseImageResponse):
 
     @property
     async def image(self) -> bytes:
-        """Returns the image as a JPG byte string. If necessary, attempts to download the image."""
+        """Returns the image as a JPG byte string. If necessary, attempts to download the image.
+
+        Raises:
+            ValueError: If the image was not returned via URL or base64.
+            aiohttp.ClientError: If downloading the image from URL fails.
+        """
         if self._image.base64:
             return self._decode_base64()
         elif self._image.url:

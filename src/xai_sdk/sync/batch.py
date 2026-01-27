@@ -1,4 +1,6 @@
-from typing import Optional, Sequence, Union
+from __future__ import annotations
+
+from typing import Optional, Sequence
 
 from ..batch import (
     BaseClient,
@@ -38,7 +40,7 @@ class Client(BaseClient):
     def add(
         self,
         batch_id: str,
-        batch_requests: Sequence[Union[batch_pb2.BatchRequest, BaseChat]],
+        batch_requests: Sequence[batch_pb2.BatchRequest | BaseChat],
     ) -> None:
         """Add a list of batch requests to the batch with the given ID.
 

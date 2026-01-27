@@ -1,3 +1,5 @@
+"""Tests for chat response processing, lazy buffering, and message construction."""
+
 from xai_sdk.chat import Response, developer
 from xai_sdk.proto import chat_pb2, sample_pb2
 from xai_sdk.tools import get_tool_call_type
@@ -45,8 +47,8 @@ def test_lazy_buffering_accumulates_chunks():
     )
 
     # Process chunks
-    response.process_chunk(chunk1)
-    response.process_chunk(chunk2)
+    response._process_chunk(chunk1)
+    response._process_chunk(chunk2)
 
     # Verify buffers contain individual chunks (not yet concatenated)
     assert response._content_buffers[0] == ["Hello, ", "world!"]
@@ -82,7 +84,7 @@ def test_lazy_buffering_sync_only_on_content_access():
             )
         ]
     )
-    response.process_chunk(chunk)
+    response._process_chunk(chunk)
 
     # Verify buffer has content but proto doesn't yet
     assert response._content_buffers[0] == ["Test content"]
@@ -143,8 +145,8 @@ def test_lazy_buffering_multiple_indices():
         ]
     )
 
-    response.process_chunk(chunk1)
-    response.process_chunk(chunk2)
+    response._process_chunk(chunk1)
+    response._process_chunk(chunk2)
 
     # Verify buffers for each index
     assert response._content_buffers[0] == ["Response 0 part 1, ", "part 2"]
@@ -181,7 +183,7 @@ def test_lazy_buffering_empty_chunks():
             )
         ]
     )
-    response.process_chunk(chunk)
+    response._process_chunk(chunk)
 
     # Empty content shouldn't be added to buffer
     assert 0 not in response._content_buffers or response._content_buffers[0] == []
@@ -195,7 +197,7 @@ def test_lazy_buffering_empty_chunks():
             )
         ]
     )
-    response.process_chunk(chunk2)
+    response._process_chunk(chunk2)
 
     assert response._content_buffers[0] == ["Hello"]
     assert response.content == "Hello"
@@ -218,7 +220,7 @@ def test_lazy_buffering_proto_property_triggers_sync():
             )
         ]
     )
-    response.process_chunk(chunk)
+    response._process_chunk(chunk)
 
     # Verify buffer has content but proto doesn't yet
     assert response._content_buffers[0] == ["Test"]
@@ -248,7 +250,7 @@ def test_lazy_buffering_with_streaming():
                 )
             ]
         )
-        response.process_chunk(chunk)
+        response._process_chunk(chunk)
 
     # Verify all chunks are in the buffer
     assert response._content_buffers[0] == chunks_data
@@ -520,7 +522,7 @@ def test_chunk_inline_citations_multiple_outputs():
 
 
 def test_process_chunk_accumulates_inline_citations():
-    """Test that process_chunk correctly accumulates inline citations on the response."""
+    """Test that _process_chunk correctly accumulates inline citations on the response."""
     response_pb = chat_pb2.GetChatCompletionResponse(
         outputs=[
             chat_pb2.CompletionOutput(
@@ -572,8 +574,8 @@ def test_process_chunk_accumulates_inline_citations():
     )
 
     # Process both chunks
-    response.process_chunk(chunk1)
-    response.process_chunk(chunk2)
+    response._process_chunk(chunk1)
+    response._process_chunk(chunk2)
 
     # Verify inline citations are accumulated on the response
     inline_citations = response.inline_citations
@@ -657,3 +659,127 @@ def test_developer_message():
     assert len(msg2.content) == 2
     assert msg2.content[0].text == "Part 1"
     assert msg2.content[1].text == "Part 2"
+
+
+def test_mutually_exclusive_previous_response_id_and_messages_warning():
+    """Test that a warning is issued when both previous_response_id and messages are provided."""
+    import warnings
+    from unittest import mock
+
+    import grpc
+
+    from xai_sdk.chat import BaseChatClient, user
+
+    # Create a concrete implementation of BaseChatClient for testing
+    class TestChatClient(BaseChatClient):
+        def _make_chat(self, conversation_id, batch_request_id, **settings):
+            return settings
+
+    # Create a mock channel
+    mock_channel = mock.MagicMock(spec=grpc.Channel)
+
+    client = TestChatClient(mock_channel)
+
+    # Test that warning is issued when both parameters are provided
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        client.create(
+            model="grok-3",
+            previous_response_id="test-response-id",
+            messages=[user("Hello")],
+        )
+        assert len(w) == 1
+        assert issubclass(w[0].category, UserWarning)
+        assert "previous_response_id" in str(w[0].message)
+        assert "messages" in str(w[0].message)
+
+
+def test_no_warning_when_only_previous_response_id():
+    """Test that no warning is issued when only previous_response_id is provided."""
+    import warnings
+    from unittest import mock
+
+    import grpc
+
+    from xai_sdk.chat import BaseChatClient
+
+    class TestChatClient(BaseChatClient):
+        def _make_chat(self, conversation_id, batch_request_id, **settings):
+            return settings
+
+    mock_channel = mock.MagicMock(spec=grpc.Channel)
+    client = TestChatClient(mock_channel)
+
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        client.create(
+            model="grok-3",
+            previous_response_id="test-response-id",
+        )
+        # Filter to only UserWarnings related to our validation
+        relevant_warnings = [
+            warning for warning in w
+            if issubclass(warning.category, UserWarning) and "previous_response_id" in str(warning.message)
+        ]
+        assert len(relevant_warnings) == 0
+
+
+def test_no_warning_when_only_messages():
+    """Test that no warning is issued when only messages is provided."""
+    import warnings
+    from unittest import mock
+
+    import grpc
+
+    from xai_sdk.chat import BaseChatClient, user
+
+    class TestChatClient(BaseChatClient):
+        def _make_chat(self, conversation_id, batch_request_id, **settings):
+            return settings
+
+    mock_channel = mock.MagicMock(spec=grpc.Channel)
+    client = TestChatClient(mock_channel)
+
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        client.create(
+            model="grok-3",
+            messages=[user("Hello")],
+        )
+        # Filter to only UserWarnings related to our validation
+        relevant_warnings = [
+            warning for warning in w
+            if issubclass(warning.category, UserWarning) and "previous_response_id" in str(warning.message)
+        ]
+        assert len(relevant_warnings) == 0
+
+
+def test_no_warning_when_messages_is_empty():
+    """Test that no warning is issued when messages is an empty list."""
+    import warnings
+    from unittest import mock
+
+    import grpc
+
+    from xai_sdk.chat import BaseChatClient
+
+    class TestChatClient(BaseChatClient):
+        def _make_chat(self, conversation_id, batch_request_id, **settings):
+            return settings
+
+    mock_channel = mock.MagicMock(spec=grpc.Channel)
+    client = TestChatClient(mock_channel)
+
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        client.create(
+            model="grok-3",
+            previous_response_id="test-response-id",
+            messages=[],
+        )
+        # Filter to only UserWarnings related to our validation
+        relevant_warnings = [
+            warning for warning in w
+            if issubclass(warning.category, UserWarning) and "previous_response_id" in str(warning.message)
+        ]
+        assert len(relevant_warnings) == 0

@@ -1,11 +1,10 @@
 from typing import Sequence
 
 from google.protobuf import empty_pb2
-from opentelemetry.trace import SpanKind
 
 from ..models import BaseClient
 from ..proto import models_pb2
-from ..telemetry import get_tracer
+from ..telemetry import SpanKind, get_tracer
 
 tracer = get_tracer(__name__)
 

@@ -18,6 +18,44 @@ As an external contributor, you can propose changes to the codebase, tests, or d
 4. **Install Dependencies**: Run `uv sync` to install the project dependencies into a virtual environment. `uv sync` will create the virtual environment and install all project dependencies for you.
 5. **Install pre-commit hooks**: Run `uv run pre-commit install` to install the pre-commit hooks. This repo is configured to run pre-commit hooks such as ruff linting, formatting and secret detection preventing you from accidentally committing erroneous changes.
 
+## Testing Conventions
+
+This project relies on **descriptive test function names** rather than docstrings for test documentation. Well-named tests are self-documenting and appear clearly in pytest output.
+
+### Test Naming Guidelines
+
+- **Use descriptive names** that explain what is being tested and the expected outcome
+- **Follow the pattern**: `test_<feature>_<scenario>_<expected_behavior>`
+- **Avoid docstrings** on individual test functions; the function name should convey the intent
+- **Use docstrings on test classes** (when grouping related tests) to describe the test category
+
+### Examples
+
+```python
+# Good: Self-documenting test name
+def test_get_api_key_info_returns_redacted_key(test_client: Client):
+    api_key_info = test_client.auth.get_api_key_info()
+    assert api_key_info.redacted_api_key == "1**"
+
+# Good: Clear scenario and expected behavior
+def test_chat_with_reasoning_invalid_value_raises_value_error(client: Client):
+    with pytest.raises(ValueError):
+        client.chat.create("grok-3-mini", reasoning_effort="invalid")
+
+# Good: Test class with docstring grouping related tests
+class TestExceptionHierarchy:
+    """Tests for the exception class hierarchy."""
+
+    def test_xai_error_inherits_from_exception(self):
+        assert issubclass(XAIError, Exception)
+```
+
+### Rationale
+
+- Test names appear in pytest verbose output (`pytest -v`), making them immediately visible
+- Descriptive names reduce maintenance burden (no risk of docstrings drifting from actual behavior)
+- Consistent with the majority of existing tests in this codebase
+
 ## Step 2: Create a Feature Branch
 
 1. **Branch Off `main`**: Create a new branch from the `main` branch for your feature or fix. Name it descriptively, e.g., `feature/add-support-for-file-uploads` or `bugfix/resolve-api-error`.

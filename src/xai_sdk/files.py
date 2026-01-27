@@ -1,10 +1,23 @@
+from __future__ import annotations
+
 import asyncio
+import logging
 import os
-from typing import Any, AsyncIterator, BinaryIO, Callable, Iterator, Literal, Protocol, Union
+from typing import Any, AsyncIterator, BinaryIO, Callable, Iterator, Literal, Protocol, runtime_checkable
 
 import grpc
 
 from .proto import files_pb2, files_pb2_grpc
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "BaseClient",
+    "Order",
+    "SortBy",
+    "ProgressCallback",
+    "BatchUploadCallback",
+]
 
 # Chunk size for file uploads (3 MiB)
 _CHUNK_SIZE = 3 << 20
@@ -13,8 +26,13 @@ Order = Literal["asc", "desc"]
 SortBy = Literal["created_at", "filename", "size"]
 
 
+@runtime_checkable
 class ProgressBarLike(Protocol):
-    """Protocol for tqdm-like progress bars."""
+    """Protocol for tqdm-like progress bars.
+
+    This protocol is runtime_checkable, allowing isinstance() checks against
+    tqdm-like objects that implement the update(n: int) method.
+    """
 
     def update(self, n: int) -> Any:
         """Update progress by n units."""
@@ -22,10 +40,10 @@ class ProgressBarLike(Protocol):
 
 
 # Type for progress tracking - either a callable or an object with update() method
-ProgressCallback = Union[Callable[[int, int], None], Callable[[int], None], ProgressBarLike, None]
+ProgressCallback = Callable[[int, int], None] | Callable[[int], None] | ProgressBarLike | None
 
 # Type for batch upload completion callbacks
-BatchUploadCallback = Callable[[int, Union[str, BinaryIO], Union["files_pb2.File", BaseException]], None]
+BatchUploadCallback = Callable[[int, str | BinaryIO, files_pb2.File | BaseException], None]
 
 
 class BaseClient:
@@ -33,7 +51,7 @@ class BaseClient:
 
     _stub: files_pb2_grpc.FilesStub
 
-    def __init__(self, channel: Union[grpc.Channel, grpc.aio.Channel]):
+    def __init__(self, channel: grpc.Channel | grpc.aio.Channel):
         """Creates a new client based on a gRPC channel."""
         self._stub = files_pb2_grpc.FilesStub(channel)
 
@@ -52,33 +70,64 @@ def _invoke_progress(
     if progress is None:
         return
 
-    # Check if it has an update method (tqdm-like object)
-    if hasattr(progress, "update") and callable(getattr(progress, "update", None)):
+    # Check if it conforms to ProgressBarLike protocol (tqdm-like object)
+    if isinstance(progress, ProgressBarLike):
         # tqdm expects incremental updates
-        progress.update(chunk_size)  # type: ignore
+        progress.update(chunk_size)
     # Check if it's a callable (function)
     elif callable(progress):
         # Try calling with both arguments first (custom callback with total)
         try:
             progress(cumulative_bytes, total_bytes)  # type: ignore
-        except TypeError:
+        except TypeError as exc:
             # If that fails, try calling with just incremental bytes (tqdm.update style)
+            logger.debug(
+                "Progress callback does not accept (cumulative_bytes, total_bytes) signature, "
+                "falling back to single-argument call: %s",
+                exc,
+            )
             progress(chunk_size)  # type: ignore
 
 
 def _order_to_pb(order: Order | None) -> files_pb2.Ordering:
-    """Converts order string to protobuf enum."""
+    """Converts order string to protobuf enum.
+
+    Args:
+        order: The order string ("asc" or "desc"), or None for default.
+
+    Returns:
+        The corresponding protobuf Ordering enum value.
+
+    Raises:
+        ValueError: If order is not a valid value.
+    """
+    if order is None:
+        return files_pb2.Ordering.ASCENDING
+
     match order:
         case "asc":
             return files_pb2.Ordering.ASCENDING
         case "desc":
             return files_pb2.Ordering.DESCENDING
         case _:
-            return files_pb2.Ordering.ASCENDING
+            raise ValueError(f"Invalid order value: {order!r}. Expected 'asc', 'desc', or None.")
 
 
 def _sort_by_to_pb(sort_by: SortBy | None) -> files_pb2.FilesSortBy:
-    """Converts sort_by string to protobuf enum."""
+    """Converts sort_by string to protobuf enum.
+
+    Args:
+        sort_by: The sort_by string ("created_at", "filename", or "size"), or None for default.
+
+    Returns:
+        The corresponding protobuf FilesSortBy enum value.
+
+    Raises:
+        ValueError: If sort_by is not a valid value.
+    """
+    if sort_by is None:
+        return files_pb2.FilesSortBy.FILES_SORT_BY_CREATED_AT
+
     match sort_by:
         case "created_at":
             return files_pb2.FilesSortBy.FILES_SORT_BY_CREATED_AT
@@ -87,7 +136,7 @@ def _sort_by_to_pb(sort_by: SortBy | None) -> files_pb2.FilesSortBy:
         case "size":
             return files_pb2.FilesSortBy.FILES_SORT_BY_SIZE
         case _:
-            return files_pb2.FilesSortBy.FILES_SORT_BY_CREATED_AT
+            raise ValueError(f"Invalid sort_by value: {sort_by!r}. Expected 'created_at', 'filename', 'size', or None.")
 
 
 def _chunk_file_data(
@@ -184,9 +233,12 @@ def _chunk_file_from_fileobj(
         file_obj.seek(0, 2)  # Seek to end
         total_bytes = file_obj.tell()
         file_obj.seek(current_pos)  # Return to original position
-    except (OSError, AttributeError):
+    except (OSError, AttributeError) as exc:
         # Not all file objects support seek/tell (e.g., streams)
-        pass
+        logger.debug(
+            "Unable to determine file size for progress tracking (file object does not support seek/tell): %s",
+            exc,
+        )
 
     # First chunk: initialization with metadata
     yield files_pb2.UploadFileChunk(
@@ -315,9 +367,12 @@ async def _async_chunk_file_from_fileobj(
         file_obj.seek(0, 2)  # Seek to end
         total_bytes = file_obj.tell()
         file_obj.seek(current_pos)  # Return to original position
-    except (OSError, AttributeError):
+    except (OSError, AttributeError) as exc:
         # Not all file objects support seek/tell (e.g., streams)
-        pass
+        logger.debug(
+            "Unable to determine file size for progress tracking (file object does not support seek/tell): %s",
+            exc,
+        )
 
     # First chunk: initialization with metadata
     yield files_pb2.UploadFileChunk(

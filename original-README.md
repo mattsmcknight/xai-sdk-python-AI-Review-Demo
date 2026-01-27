@@ -299,7 +299,7 @@ For privacy reasons, you may want to disable the collection of sensitive attribu
 
 ## Timeouts
 
-The xAI SDK allows you to set a timeout for API requests during client initialization. This timeout applies to all RPCs and methods used with that client instance. The default timeout is 15 minutes (900 seconds).
+The xAI SDK allows you to set a timeout for API requests during client initialization. This timeout applies to all RPCs and methods used with that client instance. The default timeout is 27 minutes (1620 seconds).
 
 It is not currently possible to specify timeouts for an individual RPC/client method.
 

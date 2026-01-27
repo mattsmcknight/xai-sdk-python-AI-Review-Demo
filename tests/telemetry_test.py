@@ -1,3 +1,5 @@
+"""Tests for OpenTelemetry telemetry configuration and tracing utilities."""
+
 import os
 from unittest import mock
 

@@ -1,3 +1,5 @@
+"""Tests for sync client initialization and configuration."""
+
 import grpc
 import pytest
 
@@ -7,14 +9,26 @@ from xai_sdk.chat import user
 from .. import server
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def test_server_port():
+    """Session-scoped test server fixture for performance.
+
+    Using session scope to share the test server across all tests in this module,
+    matching the async tests pattern. This significantly reduces test execution time
+    by avoiding server startup/shutdown overhead for each test.
+    """
     with server.run_test_server() as port:
         yield port
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def test_management_server_port():
+    """Session-scoped management server fixture for performance.
+
+    Using session scope to share the test management server across all tests,
+    matching the pattern used for test_server_port. This aligns with the
+    root conftest.py and async tests pattern.
+    """
     with server.run_test_management_server() as port:
         yield port
 
@@ -61,10 +75,7 @@ def test_unified_client_always_requires_api_key(test_server_port, test_managemen
             management_api_host=f"localhost:{test_management_server_port}",
         )
 
-    assert (
-        e.value.args[0]
-        == "Trying to read the xAI API key from the XAI_API_KEY environment variable but it doesn't exist."
-    )
+    assert "xAI API key not found" in str(e.value)
 
 
 def test_client_requires_management_api_key_for_management_endpoints(test_management_server_port, monkeypatch):
@@ -73,7 +84,7 @@ def test_client_requires_management_api_key_for_management_endpoints(test_manage
     with pytest.raises(ValueError) as e:
         client.collections.list()
 
-    assert e.value.args[0] == "Please provide a management API key."
+    assert "Management API key required" in str(e.value)
 
 
 def test_retries():
