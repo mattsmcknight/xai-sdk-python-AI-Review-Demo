@@ -161,7 +161,7 @@ omit = ["src/xai_sdk/__about__.py", "src/xai_sdk/proto"]
 
 [tool.coverage.paths]
 xai = ["src/xai_sdk"]
-tests = ["test"]
+tests = ["tests"]
 
 [tool.coverage.report]
 exclude_lines = ["no cov", "if __name__ == .__main__.:", "if TYPE_CHECKING:"]

@@ -4,14 +4,19 @@ from typing import Any, Optional, Sequence
 import grpc
 
 from ..client import (
-    BaseClient,
+    BaseApiClient,
     create_channel_credentials,
 )
-from ..interceptors import AuthInterceptor, TimeoutInterceptor
+from ..interceptors import (
+    AuthInterceptor,
+    ErrorTranslationInterceptor,
+    ErrorTranslationStreamInterceptor,
+    TimeoutInterceptor,
+)
 from . import auth, batch, chat, collections, files, image, models, tokenizer
 
 
-class Client(BaseClient):
+class Client(BaseApiClient):
     """Synchronous client for connecting to the xAI API."""
 
     auth: "auth.Client"
@@ -35,10 +40,20 @@ class Client(BaseClient):
         use_insecure_channel: bool,  # noqa: FBT001
     ) -> None:
         """Creates the channel and sets up the sub-client."""
+        if use_insecure_channel:
+            import warnings
+            warnings.warn(
+                "Using insecure channel: API keys will be transmitted in PLAINTEXT. "
+                "Only use for local development with trusted networks.",
+                UserWarning,
+                stacklevel=2,
+            )
         api_key = api_key or os.getenv("XAI_API_KEY")
         if not api_key:
             raise ValueError(
-                "Trying to read the xAI API key from the XAI_API_KEY environment variable but it doesn't exist."
+                "xAI API key not found. Set the XAI_API_KEY environment variable or pass "
+                "api_key='your-key' to the Client constructor. "
+                "API keys can be created at: https://console.x.ai"
             )
         self._api_channel = self._make_grpc_channel(
             api_key,
@@ -84,13 +99,26 @@ class Client(BaseClient):
     ) -> grpc.Channel:
         """Creates a gRPC channel with authentication and timeout."""
         timeout_interceptor = TimeoutInterceptor(timeout)
+        error_interceptor = ErrorTranslationInterceptor()
+        error_stream_interceptor = ErrorTranslationStreamInterceptor()
         if use_insecure_channel:
             channel = grpc.insecure_channel(api_host, options=channel_options)
-            channel = grpc.intercept_channel(channel, AuthInterceptor(api_key, metadata), timeout_interceptor)
+            channel = grpc.intercept_channel(
+                channel,
+                AuthInterceptor(api_key, metadata),
+                timeout_interceptor,
+                error_interceptor,
+                error_stream_interceptor,
+            )
         else:
             credentials = create_channel_credentials(api_key, api_host, metadata)
             channel = grpc.secure_channel(api_host, credentials, options=channel_options)
-            channel = grpc.intercept_channel(channel, timeout_interceptor)
+            channel = grpc.intercept_channel(
+                channel,
+                timeout_interceptor,
+                error_interceptor,
+                error_stream_interceptor,
+            )
         return channel
 
     def close(self) -> None:

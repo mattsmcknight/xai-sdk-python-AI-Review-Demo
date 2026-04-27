@@ -4,10 +4,12 @@ from typing import Any, Optional, Sequence
 import grpc
 
 from ..client import (
-    BaseClient,
+    BaseApiClient,
     create_channel_credentials,
 )
 from ..interceptors import (
+    ErrorTranslationAioInterceptor,
+    ErrorTranslationStreamAioInterceptor,
     UnaryStreamAuthAioInterceptor,
     UnaryStreamTimeoutAioInterceptor,
     UnaryUnaryAuthAioInterceptor,
@@ -16,7 +18,7 @@ from ..interceptors import (
 from . import auth, batch, chat, collections, files, image, models, tokenizer
 
 
-class Client(BaseClient):
+class Client(BaseApiClient):
     """Asynchronous client for connecting to the xAI API."""
 
     auth: "auth.Client"
@@ -40,10 +42,20 @@ class Client(BaseClient):
         use_insecure_channel: bool,  # noqa: FBT001
     ) -> None:
         """Creates the channel and sets up the sub-client."""
+        if use_insecure_channel:
+            import warnings
+            warnings.warn(
+                "Using insecure channel: API keys will be transmitted in PLAINTEXT. "
+                "Only use for local development with trusted networks.",
+                UserWarning,
+                stacklevel=2,
+            )
         api_key = api_key or os.getenv("XAI_API_KEY")
         if not api_key:
             raise ValueError(
-                "Trying to read the xAI API key from the XAI_API_KEY environment variable but it doesn't exist."
+                "xAI API key not found. Set the XAI_API_KEY environment variable or pass "
+                "api_key='your-key' to the Client constructor. "
+                "API keys can be created at: https://console.x.ai"
             )
 
         self._api_channel = self._make_grpc_channel(
@@ -88,6 +100,10 @@ class Client(BaseClient):
             UnaryUnaryTimeoutAioInterceptor(timeout),
             UnaryStreamTimeoutAioInterceptor(timeout),
         ]
+        error_interceptors = [
+            ErrorTranslationAioInterceptor(),
+            ErrorTranslationStreamAioInterceptor(),
+        ]
 
         if use_insecure_channel:
             auth_interceptors = [
@@ -101,6 +117,7 @@ class Client(BaseClient):
                 interceptors=[
                     *timeout_interceptors,
                     *auth_interceptors,
+                    *error_interceptors,
                 ],
             )
         else:
@@ -109,7 +126,10 @@ class Client(BaseClient):
                 api_host,
                 credentials,
                 options=channel_options,
-                interceptors=timeout_interceptors,  # Auth is handled by credentials
+                interceptors=[
+                    *timeout_interceptors,
+                    *error_interceptors,
+                ],  # Auth is handled by credentials
             )
         return channel
 

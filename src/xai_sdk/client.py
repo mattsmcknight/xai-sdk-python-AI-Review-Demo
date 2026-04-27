@@ -9,7 +9,7 @@ import grpc
 
 from .__about__ import __version__
 
-# Retries if the service returns an UNAVAILABLE error.
+# Retries if the service returns an UNAVAILABLE or RESOURCE_EXHAUSTED error.
 _DEFAULT_SERVICE_CONFIG_JSON = json.dumps(
     {
         "methodConfig": [
@@ -20,7 +20,7 @@ _DEFAULT_SERVICE_CONFIG_JSON = json.dumps(
                     "initialBackoff": "0.1s",
                     "maxBackoff": "1s",
                     "backoffMultiplier": 2,
-                    "retryableStatusCodes": ["UNAVAILABLE"],
+                    "retryableStatusCodes": ["UNAVAILABLE", "RESOURCE_EXHAUSTED"],
                 },
             }
         ]
@@ -43,7 +43,7 @@ _DEFAULT_CHANNEL_OPTIONS: Sequence[tuple[str, Any]] = [
 _DEFAULT_RPC_TIMEOUT_SECONDS = 27 * 60
 
 
-class BaseClient(abc.ABC):
+class BaseApiClient(abc.ABC):
     """Base Client for connecting to the xAI API.
 
     The client uses an API key, which is either read from the environment variable `XAI_API_KEY` or
@@ -79,10 +79,10 @@ class BaseClient(abc.ABC):
             channel_options: Additional channel options to be sent with each gRPC request, the options defined here
                 will override the default options if they have the same name.
             timeout: The timeout in seconds for all gRPC requests using this client. If not set, the default
-                timeout of 15 minutes (900 seconds) will be used.
-            use_insecure_channel: Whether to use an insecure gRPC channel. If True, an insecure gRPC client
-                is used for the underlying connection, though the API key will still be applied
-                to outgoing requests via metadata through gRPC interceptors. Defaults to False.
+                timeout of 27 minutes (1620 seconds) will be used.
+            use_insecure_channel: WARNING: When True, credentials are transmitted in PLAINTEXT.
+                Use only for local development with trusted networks. An insecure gRPC channel
+                is used without TLS encryption. Defaults to False.
 
         Raises:
             ValueError: If the `XAI_API_KEY` environment variable is not set.
@@ -139,7 +139,10 @@ def create_channel_credentials(
         The credentials for the gRPC channel.
     """
     if not api_key:
-        raise ValueError("Empty xAI API key provided.")
+        raise ValueError(
+            "Empty or whitespace-only API key provided. "
+            "Verify your XAI_API_KEY environment variable or api_key parameter contains a valid key."
+        )
 
     # Create a channel to connect to the API host. Use the API key for authentication.
     call_credentials = grpc.metadata_call_credentials(_APIAuthPlugin(api_key, metadata))

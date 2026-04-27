@@ -2,6 +2,8 @@ from typing import Optional
 
 import grpc
 
+from .exceptions import translate_grpc_error
+
 
 # Sync interceptors
 class AuthInterceptor(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClientInterceptor):
@@ -47,7 +49,8 @@ class TimeoutInterceptor(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClien
         self.timeout = timeout
 
     def _intercept_call(self, continuation, client_call_details, request):
-        client_call_details = client_call_details._replace(timeout=self.timeout)
+        if client_call_details.timeout is None:
+            client_call_details = client_call_details._replace(timeout=self.timeout)
         return continuation(client_call_details, request)
 
     def intercept_unary_unary(self, continuation, client_call_details, request):
@@ -57,6 +60,44 @@ class TimeoutInterceptor(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClien
     def intercept_unary_stream(self, continuation, client_call_details, request):
         """Intercepts a unary-stream RPC call."""
         return self._intercept_call(continuation, client_call_details, request)
+
+
+class ErrorTranslationInterceptor(grpc.UnaryUnaryClientInterceptor):
+    """Interceptor that translates gRPC errors to SDK exceptions."""
+
+    def intercept_unary_unary(self, continuation, client_call_details, request):
+        try:
+            response = continuation(client_call_details, request)
+            # Check for errors in the response future
+            return _ErrorTranslatingFuture(response)
+        except grpc.RpcError as e:
+            raise translate_grpc_error(e) from e
+
+
+class _ErrorTranslatingFuture:
+    """Wrapper that translates gRPC errors when accessing future results."""
+
+    def __init__(self, future):
+        self._future = future
+
+    def __getattr__(self, name):
+        return getattr(self._future, name)
+
+    def result(self, timeout=None):
+        try:
+            return self._future.result(timeout=timeout)
+        except grpc.RpcError as e:
+            raise translate_grpc_error(e) from e
+
+
+class ErrorTranslationStreamInterceptor(grpc.UnaryStreamClientInterceptor):
+    """Interceptor that translates gRPC errors to SDK exceptions for streaming."""
+
+    def intercept_unary_stream(self, continuation, client_call_details, request):
+        try:
+            return continuation(client_call_details, request)
+        except grpc.RpcError as e:
+            raise translate_grpc_error(e) from e
 
 
 # Async interceptors
@@ -126,7 +167,8 @@ class UnaryUnaryTimeoutAioInterceptor(grpc.aio.UnaryUnaryClientInterceptor):
 
     async def intercept_unary_unary(self, continuation, client_call_details, request):
         """Intercept async unary-unary calls to set timeout."""
-        client_call_details = client_call_details._replace(timeout=self.timeout)  # type: ignore
+        if client_call_details.timeout is None:
+            client_call_details = client_call_details._replace(timeout=self.timeout)  # type: ignore
         return await continuation(client_call_details, request)
 
 
@@ -139,5 +181,26 @@ class UnaryStreamTimeoutAioInterceptor(grpc.aio.UnaryStreamClientInterceptor):
 
     async def intercept_unary_stream(self, continuation, client_call_details, request):
         """Intercept async unary-stream calls to set timeout."""
-        client_call_details = client_call_details._replace(timeout=self.timeout)  # type: ignore
+        if client_call_details.timeout is None:
+            client_call_details = client_call_details._replace(timeout=self.timeout)  # type: ignore
         return await continuation(client_call_details, request)  # type: ignore[reportAwaitable]
+
+
+class ErrorTranslationAioInterceptor(grpc.aio.UnaryUnaryClientInterceptor):
+    """Async interceptor that translates gRPC errors to SDK exceptions."""
+
+    async def intercept_unary_unary(self, continuation, client_call_details, request):
+        try:
+            return await continuation(client_call_details, request)
+        except grpc.RpcError as e:
+            raise translate_grpc_error(e) from e
+
+
+class ErrorTranslationStreamAioInterceptor(grpc.aio.UnaryStreamClientInterceptor):
+    """Async interceptor that translates gRPC errors to SDK exceptions for streaming."""
+
+    async def intercept_unary_stream(self, continuation, client_call_details, request):
+        try:
+            return await continuation(client_call_details, request)
+        except grpc.RpcError as e:
+            raise translate_grpc_error(e) from e
